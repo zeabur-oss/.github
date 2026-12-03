@@ -9,7 +9,8 @@ name: Release pull request
 # section's version, unless that tag exists. That starts the caller's release; a tag pushed with
 # GITHUB_TOKEN would start no workflow. The caller runs this on a push to main that changes
 # CHANGELOG.md or its own release-pr.yml. The caller's release creates the draft release with its
-# files, so a draft is never published without them.
+# files, so a draft is never published without them. No release pull request opens while a pin of
+# another zeabur-oss release in the caller's files is older than that release (deps-current).
 on:
   workflow_call:
     inputs:
@@ -46,6 +47,10 @@ jobs:
       - uses: zeabur-oss/.github/actions/ci-setup@524114afd5e6616c12966c3b54cc5ffdc5a44805 # main
       - name: Install the packages
         run: nix develop --command bun install --frozen-lockfile
+      - name: Every zeabur-oss pin is the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: nix develop --command bun x zeabur-oss-release deps-current
       - id: knope
         name: Prepare the release with knope
         env:

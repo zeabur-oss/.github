@@ -107,6 +107,7 @@ repository's root:
 ```sh
 zeabur-oss-release changeset "$BASE" "$HEAD" "feat: a title" [--none]   # change files and title
 zeabur-oss-release prepare-release [--version v0.2.0] [--prerelease rc]  # knope; prints the tag
+zeabur-oss-release deps-current [<dir>]                                  # every zeabur-oss pin is the latest
 ```
 
 ## What it holds to
