@@ -171,6 +171,14 @@ describe("findPins", () => {
   });
 });
 
+describe("findPins of a file that does not parse", () => {
+  test("fails with the file name", () => {
+    expect(() => findPins(new Map([["web/package.json", "{"]]))).toThrow(
+      "web/package.json cannot be read",
+    );
+  });
+});
+
 describe("depsCurrent", () => {
   test("a repository with no pins passes without a lookup", async () => {
     const root = await repo({

@@ -106,9 +106,14 @@ export function npmPins(text: string, file: string): Pin[] {
 export function findPins(files: Map<string, string>): Pin[] {
   return [...files].flatMap(([file, text]) => {
     const name = basename(file);
-    if (name === "Cargo.toml") return cargoPins(text, file);
-    if (name === "flake.nix") return flakePins(text, file);
-    if (name === "package.json") return npmPins(text, file);
+    try {
+      if (name === "Cargo.toml") return cargoPins(text, file);
+      if (name === "flake.nix") return flakePins(text, file);
+      if (name === "package.json") return npmPins(text, file);
+    } catch (e) {
+      if (e instanceof Failure) throw e;
+      fail(`${file} cannot be read: ${e instanceof Error ? e.message : e}`);
+    }
     if (file.startsWith("xtask/pins/")) return xtaskPin(text, file);
     return [];
   });
