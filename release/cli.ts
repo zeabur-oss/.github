@@ -4,6 +4,7 @@ import { $ } from "bun";
 import { mkdir } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { changeset, prepareRelease } from "./changes";
+import { depsCurrent } from "./pins";
 import {
   absent,
   chartPins,
@@ -35,7 +36,8 @@ const usage = `usage:
   zeabur-oss-release verify-image --digests <file> [--label <name>] [--chart <chart.tgz> --key <key>] <os/arch>...
   zeabur-oss-release verify-chart --digests <file> <chart.tgz>
   zeabur-oss-release changeset <base> <head> <title> [--none]
-  zeabur-oss-release prepare-release [--version <vX.Y.Z>] [--prerelease <label>]`;
+  zeabur-oss-release prepare-release [--version <vX.Y.Z>] [--prerelease <label>]
+  zeabur-oss-release deps-current [<dir>]`;
 
 async function main(args: string[]) {
   let parsed;
@@ -167,6 +169,8 @@ async function main(args: string[]) {
     only("version", "prerelease")
   )
     console.log(await prepareRelease(values.version?.[0], values.prerelease));
+  else if (command === "deps-current" && rest.length <= 1 && only())
+    await depsCurrent(rest[0]);
   else throw new Failure(usage);
 }
 
