@@ -133,8 +133,9 @@ and the version to the manifest in `versioned_files`.
 
 ## Releasing
 
-1. Run the Release pull request workflow, with `prerelease: rc` for a release candidate. Check the
-   pull request it opens, and edit `CHANGELOG.md` on its branch if needed.
+1. Run the Release pull request workflow, with `prerelease: rc` for a release candidate. It stops
+   before it opens the pull request if a pin of another zeabur-oss release is behind (see below).
+   Check the pull request it opens, and edit `CHANGELOG.md` on its branch if needed.
 2. To rehearse, run the Release workflow by hand with the version. A rehearsal publishes nothing.
 3. Merge the release pull request. zeabur-oss-bot tags it, and the tag's Release workflow creates
    the draft release with all its files, then verifies it.
@@ -144,6 +145,15 @@ and the version to the manifest in `versioned_files`.
 A tag is `vX.Y.Z` ([SemVer](https://semver.org/spec/v2.0.0.html)). `vX.Y.Z-rc.N` is a pre-release
 and is never marked latest. Before 1.0, a `major` change file makes a minor release and `minor`
 makes a patch.
+
+The workflow first runs `zeabur-oss-release deps-current`. It reads the repository's tracked files
+for pins of other zeabur-oss releases: git dependencies with a `tag` on `github.com/zeabur-oss/<repo>`
+in `Cargo.toml`, `github:zeabur-oss/<repo>/<tag>` inputs and `releases/download/<tag>/` URLs in
+`flake.nix`, `xtask/pins/zeabur-<repo>` files, and `@zeabur-oss/*` versions in `package.json`
+(including bun `catalog` entries). Each must be the newest published release of that repository, or
+the `latest` dist-tag of the npm package; if one is behind, the run fails with the dependency, the
+pinned and latest versions and the files. There is no exception. Commit SHA pins of
+`zeabur-oss/.github` are not checked.
 
 ```yaml
 name: Release pull request
