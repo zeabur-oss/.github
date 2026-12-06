@@ -15,9 +15,9 @@ export type Pin = { dep: string; version: string; file: string };
 // A release tag or version that SemVer orders: v0.3.5, 0.3.5, 1.0.0-rc.1.
 const semver = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
 
-// zeabur-oss/.github is left out: its pins are commit SHAs, which the Update workflow moves.
 const repoPattern = String.raw`zeabur-oss/([A-Za-z0-9_-][A-Za-z0-9_.-]*)`;
 
+// zeabur-oss/.github is not a pin: its references are commit SHAs, which the Update workflow moves.
 function githubPin(repo: string, tag: string, file: string): Pin[] {
   return repo !== ".github" && semver.test(tag)
     ? [{ dep: `zeabur-oss/${repo}`, version: tag, file }]
