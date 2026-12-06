@@ -204,10 +204,10 @@ export function pinDigest(
   return pinned;
 }
 
-// Who must have signed: the repository's own release workflow (.github/workflows/release.yml) at
-// the tag. RELEASE_SOURCE_REPOSITORY and RELEASE_SOURCE_REF name them; a workflow file of another
-// name sets RELEASE_WORKFLOW. A shared workflow that signs instead sets RELEASE_CERT_IDENTITY_REGEXP
-// and RELEASE_SIGNER_WORKFLOW (the shared release.yml, until every repository has its own).
+// The signer is the release workflow of the repository (.github/workflows/release.yml) at the tag.
+// RELEASE_SOURCE_REPOSITORY and RELEASE_SOURCE_REF name the repository and the tag.
+// If the workflow file has another name, set RELEASE_WORKFLOW.
+// If a shared workflow signs, set RELEASE_CERT_IDENTITY_REGEXP and RELEASE_SIGNER_WORKFLOW.
 function signer() {
   const env = (name: string) => process.env[name] || fail(`${name} is not set`);
   const repository = env("RELEASE_SOURCE_REPOSITORY");
@@ -397,8 +397,7 @@ export async function draft(
   await $`gh release create ${tag} --verify-tag --draft ${prerelease} --title ${`${name} ${tag}`} --notes ${body} ${files}`;
 }
 
-// The file names a SHA256SUMS lists, whole: sha256sum writes `<sha256>  <name>`.
-// The files of a sha256sum list and their SHA-256s.
+// The files of a sha256sum list and their SHA-256s. Each line is `<sha256>  <name>`.
 export function sums(list: string): Map<string, string> {
   const files = new Map<string, string>();
   for (const line of list.split("\n").filter(Boolean)) {
