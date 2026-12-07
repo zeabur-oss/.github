@@ -29,6 +29,8 @@ only when its pin moves:
 `bun install`, `bun fmt --check .`, `bun check release/ checks/` and `bun test release/` (with Docker). Without the dev shell, jactionlint alone is
 `nix shell nixpkgs#jactionlint nixpkgs#shellcheck --command jactionlint`.
 
+The dev shell installs a pre-commit hook that runs the format check (`scripts/ci/lint.sh fmt`).
+
 ## Releases
 
 This repository has no releases. Callers pin a commit of `main`, and Renovate's pull request links
