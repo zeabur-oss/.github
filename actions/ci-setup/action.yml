@@ -1,7 +1,7 @@
 name: CI setup
 description: >-
   Installs Nix with its store cached in the GitHub cache and, with rust-cache, installs kache with
-  its cache for Cargo's build output.
+  its cache for Cargo's build output. Release jobs set nix-cache to "false".
 inputs:
   rust-cache:
     description: >-
@@ -10,11 +10,17 @@ inputs:
       other ref only restores it, since a cache saved on a pull request or merge queue ref can't be
       read from any other ref.
     default: "false"
+  nix-cache:
+    description: >-
+      "false" to leave out the GitHub cache of the Nix store. That cache is unsigned and every run
+      of main writes to it, so release jobs substitute only from signed caches and build the rest.
+    default: "true"
 runs:
   using: composite
   steps:
     - uses: DeterminateSystems/determinate-nix-action@16f94ba7aae399b9f9077c254b6719ec6de7e3e3 # v3.24.2
-    - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
+    - if: inputs.nix-cache == 'true'
+      uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
       with:
         # renovate: depName=Mic92/hestia
         version: v3.1.0
