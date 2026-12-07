@@ -54,6 +54,15 @@
       "enabled": false
     },
     {
+      "description": "Only Docker Hub gives Renovate a release timestamp for images and OCI charts, and without one a release never counts as old enough. Images and OCI charts from other registries (ghcr.io, quay.io, registry.k8s.io) update without the seven-day wait.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "/^[^/]+[.:][^/]*/",
+        "!/^(docker\\.io|index\\.docker\\.io|registry-1\\.docker\\.io)//"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
       "description": "Our own packages and releases (@zeabur-oss/* on npm, zeabur-oss/* tags and releases) move as soon as they are published; third-party packages wait seven days.",
       "matchPackageNames": ["@zeabur-oss/**", "zeabur-oss/**"],
       "minimumReleaseAge": null
