@@ -5,8 +5,8 @@ description: >-
 inputs:
   rust-cache:
     description: >-
-      "true" to install kache and its cache, one for the repository. The job runs Cargo as
-      `kache cargo -- <command>`. Runs of main save the cache, on a push or the schedule; every
+      "true" to install kache and its cache, one for each job of the repository. The job runs Cargo
+      as `kache cargo -- <command>`. Runs of main save the cache, on a push or the schedule; every
       other ref only restores it, since a cache saved on a pull request or merge queue ref can't be
       read from any other ref.
     default: "false"
@@ -30,3 +30,6 @@ runs:
       with:
         save-cache: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
         pr-comment: false
+        # A key that all jobs share keeps only the job that saves first, so the other jobs compile
+        # again on every run.
+        cache-key-prefix: kache-${{ github.job }}
