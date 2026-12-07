@@ -19,4 +19,6 @@ Run every job before you commit, in the dev shell (`nix develop`):
 scripts/ci/lint.sh     # jactionlint, shellcheck, nixfmt
 ```
 
+The dev shell installs a pre-commit hook that runs the format check (`scripts/ci/lint.sh fmt`).
+
 Commits follow [CONTRIBUTING.md](CONTRIBUTING.md).

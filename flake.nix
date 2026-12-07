@@ -73,7 +73,14 @@
             knope
           ];
         };
-        default = base;
+        # The pre-commit hook checks formatting (scripts/hooks/pre-commit). Only this repository's
+        # shell sets it; the repositories that use `base` are not affected.
+        default = pkgs.mkShell {
+          inputsFrom = [ base ];
+          shellHook = ''
+            git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath scripts/hooks
+          '';
+        };
       });
 
     };
