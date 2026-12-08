@@ -26,6 +26,10 @@ on:
         description: The runner of the jobs, which run in the caller's dev shell.
         type: string
         default: ubuntu-26.04
+      timeout:
+        description: The minutes the prepare job may take, with the caller's own knope steps.
+        type: number
+        default: 15
     secrets:
       private-key:
         description: The private key of zeabur-oss-bot (ZEABUR_OSS_BOT_PRIVATE_KEY).
@@ -38,7 +42,7 @@ jobs:
   prepare:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.timeout }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
