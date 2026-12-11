@@ -124,6 +124,11 @@ zeabur-oss-release deps-current [<dir>]                                  # every
   platform images.
 - **One signer identity.** Signatures name the released repository's own `release.yml`, run at
   its tag.
+- **Signatures go to Rekor v2.** Every `cosign sign` and `sign-blob` uses the signing config
+  that `cosign signing-config create --with-default-rekor-v2` takes from Sigstore's TUF
+  repository: the current Rekor v2 log and Sigstore's timestamp authority. cosign 3.0.5 and later
+  verify these bundles and the earlier Rekor v1 ones alike. GitHub attestations (`actions/attest`)
+  still log to Rekor v1.
 - **The notes are the changelog section, as written.** `CHANGELOG.md` uses the headings knope
   writes (`## 0.1.1 (2026-10-28)`) and keeps each paragraph and list item on one line, since a
   release body shows every line break. A pre-release has its own section. The body ends with one
