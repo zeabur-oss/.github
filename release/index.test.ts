@@ -211,6 +211,14 @@ describe("against a registry", () => {
   let saved: NodeJS.ProcessEnv;
   const calls = async () =>
     (await Bun.file(join(work, "calls.log")).text()).trim().split("\n");
+  // How cosign is told to sign: with the Rekor v2 signing config it created for the run.
+  const rekorV2Flag = async () => {
+    const create =
+      "cosign signing-config create --with-default-rekor-v2 --out ";
+    const made = (await calls()).find((c) => c.startsWith(create));
+    expect(made).toBeDefined();
+    return `--signing-config ${made?.slice(create.length)}`;
+  };
   const images = () => ({
     "linux/amd64": join(work, "amd64.tar"),
     "linux/arm64": join(work, "arm64.tar"),
@@ -221,11 +229,11 @@ describe("against a registry", () => {
     await mkdir(join(work, "bin"));
     for (const tool of ["cosign", "gh"]) {
       const stub = join(work, "bin", tool);
-      // sign-blob writes its bundle; everything else succeeds.
+      // sign-blob writes its bundle and signing-config its file; everything else succeeds.
       await writeFile(
         stub,
         `#!/usr/bin/env bash\necho "${tool} $*" >>"$CALLS"\n` +
-          `while [[ $# -gt 0 ]]; do [[ "$1" == --bundle && "${tool}" == cosign ]] && echo '{}' >"$2"; shift; done\n`,
+          `while [[ $# -gt 0 ]]; do [[ "$1" == --bundle || "$1" == --out ]] && [[ "${tool}" == cosign ]] && echo '{}' >"$2"; shift; done\n`,
       );
       await chmod(stub, 0o755);
     }
@@ -294,11 +302,12 @@ describe("against a registry", () => {
     expect(await Bun.file(join(out, "subjects.json")).json()).toEqual(
       entries.map((e) => ({ name: e.ref.repo, digest: e.ref.digest })),
     );
+    const rekorV2 = await rekorV2Flag();
     const signed = (await calls()).filter((c) =>
       c.startsWith("cosign sign --yes"),
     );
     expect(signed.sort()).toEqual(
-      entries.map((e) => `cosign sign --yes ${e.ref}`).sort(),
+      entries.map((e) => `cosign sign --yes ${rekorV2} ${e.ref}`).sort(),
     );
   });
 
@@ -360,7 +369,8 @@ describe("against a registry", () => {
     expect(
       recorded(await readDigests(join(out, "digests.txt")), "chart"),
     ).toEqual(ref);
-    expect(await calls()).toContain(`cosign sign --yes ${ref}`);
+    const rekorV2 = await rekorV2Flag();
+    expect(await calls()).toContain(`cosign sign --yes ${rekorV2} ${ref}`);
 
     expect(await verifyChart(join(out, "digests.txt"), chart)).toEqual(ref);
     const other = join(work, "other.tgz");
@@ -383,6 +393,9 @@ describe("against a registry", () => {
     expect([
       ...sums(await Bun.file(join(assets, "SHA256SUMS")).text()).keys(),
     ]).toEqual(["My App.dmg", "digests.txt", "smoke-0.0.1.tgz"]);
+    expect(await calls()).toContain(
+      `cosign sign-blob --yes ${await rekorV2Flag()} --bundle ${join(assets, "SHA256SUMS.sigstore.json")} ${join(assets, "SHA256SUMS")}`,
+    );
     await verifyAssets(assets);
 
     await writeFile(join(assets, "extra.txt"), "extra");

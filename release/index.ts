@@ -18,6 +18,21 @@ function fail(message: string): never {
   throw new Failure(message);
 }
 
+// Sigstore's default signing config still logs to Rekor v1. This one, from Sigstore's TUF
+// repository, logs to Rekor v2 and adds a timestamp from Sigstore's TSA. cosign 3.0.5 and later
+// verify both.
+let config: Promise<string> | undefined;
+function signingConfig(): Promise<string> {
+  config ??= (async () => {
+    const dir = await mkdtemp(join(tmpdir(), "release-"));
+    process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, "signing-config.json");
+    await $`cosign signing-config create --with-default-rekor-v2 --out ${file}`.quiet();
+    return file;
+  })();
+  return config;
+}
+
 // A reference by digest: ghcr.io/zeabur-oss/builder@sha256:...
 export class Ref {
   constructor(
@@ -273,7 +288,7 @@ export async function pushImage(
   const manifests: string[] = [];
   for (const { want, tar, ref } of images) {
     await $`crane push ${tar} ${ref}`.quiet();
-    await $`cosign sign --yes ${ref}`;
+    await $`cosign sign --yes --signing-config ${await signingConfig()} ${ref}`;
     await published.record(kind(label, want), ref, true);
     manifests.push("--manifest", ref.toString());
   }
@@ -282,7 +297,7 @@ export async function pushImage(
       await $`crane index append --docker-empty-base ${manifests} --tag ${tagged}`.text()
     ).trim(),
   );
-  await $`cosign sign --yes ${index}`;
+  await $`cosign sign --yes --signing-config ${await signingConfig()} ${index}`;
   await published.record(kind(label, "index"), index, true);
   return index;
 }
@@ -308,7 +323,7 @@ export async function pushChart(
     (await $`crane digest ${tagged}`.text()).trim(),
   );
   await chartIs(ref, chart);
-  await $`cosign sign --yes ${ref}`;
+  await $`cosign sign --yes --signing-config ${await signingConfig()} ${ref}`;
   await new Published(out).record("chart", ref, true);
   return ref;
 }
@@ -319,7 +334,7 @@ export async function checksums(dir: string) {
   const files = (await readdir(dir)).sort();
   const sums = await $`sha256sum -- ${files}`.cwd(dir).text();
   await Bun.write(join(dir, "SHA256SUMS"), sums);
-  await $`cosign sign-blob --yes --bundle ${join(dir, "SHA256SUMS.sigstore.json")} ${join(dir, "SHA256SUMS")}`;
+  await $`cosign sign-blob --yes --signing-config ${await signingConfig()} --bundle ${join(dir, "SHA256SUMS.sigstore.json")} ${join(dir, "SHA256SUMS")}`;
 }
 
 // The release body: the version's section, then a link to the documentation.
