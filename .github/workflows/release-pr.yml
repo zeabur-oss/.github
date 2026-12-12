@@ -48,7 +48,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: zeabur-oss/.github/actions/ci-setup@eed14791ec2f21f1a2fc40e8258f3a4b89f7e349 # main
+      - uses: zeabur-oss/.github/actions/ci-setup@ec95bf3a8bea0839b4d90d03aafc8c1023e9fee8 # main
       - name: Install the packages
         run: nix develop --command bun install --frozen-lockfile
       - name: Every zeabur-oss pin is the latest release
@@ -75,7 +75,7 @@ jobs:
             nix develop --command bun x zeabur-oss-release notes CHANGELOG.md "$TAG"
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
-      - uses: zeabur-oss/.github/actions/bot-pr@eed14791ec2f21f1a2fc40e8258f3a4b89f7e349 # main
+      - uses: zeabur-oss/.github/actions/bot-pr@ec95bf3a8bea0839b4d90d03aafc8c1023e9fee8 # main
         with:
           client-id: ${{ vars.ZEABUR_OSS_BOT_CLIENT_ID }}
           private-key: ${{ secrets.private-key }}
