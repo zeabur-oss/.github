@@ -1,9 +1,9 @@
 name: Changeset
 
-# A pull request whose title is feat, fix, perf or docs, or marks a breaking change with !, adds a
-# change file in .changeset/ for the changelog, or carries the label `changelog: none`. The level
-# in the file is the change's effect on users, which the reviewer checks; it is not derived from
-# the title. Every change file the pull request adds or changes is checked against knope.toml.
+# Every pull request adds a change file in .changeset/ for the changelog, or carries the label
+# `changelog: none`; the release pull request needs neither. The level in the file is the change's
+# effect on users, which the reviewer checks; it is not derived from the title. Every change file
+# the pull request adds or changes is checked against knope.toml.
 on:
   workflow_call:
     inputs:

@@ -73,17 +73,15 @@ export function changeFileProblem(
     return "its first line after the front matter is `# <summary>`";
 }
 
-// feat, fix and perf change what users see, and so does any breaking change (`!`). docs does too:
-// the docs site shows the latest release, so a docs change reaches readers with the next release.
+// Every pull request says whether users notice it: a change file, or the label `changelog: none`.
+// The title type does not tell: a chore that moves a pin changes what users run. The release pull
+// request is exempt, because it removes the change files that it releases.
 export function needsChangeFile(title: string): boolean {
-  return (
-    /^(feat|fix|perf|docs)[(!:]/.test(title) ||
-    /^[a-z]+(\([^)]*\))?!:/.test(title)
-  );
+  return !/^chore\(release\): /.test(title);
 }
 
-// The changeset check of a pull request: every change file it adds or changes reads, and a title
-// that needs one has one, unless the pull request is labelled `changelog: none`.
+// The changeset check of a pull request: every change file it adds or changes reads, and a pull
+// request other than a release has one, unless it is labelled `changelog: none`.
 export async function changeset(
   base: string,
   head: string,
