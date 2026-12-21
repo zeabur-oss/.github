@@ -92,17 +92,14 @@ describe("released", () => {
 describe("needsChangeFile", () => {
   test.each([
     "feat: a",
-    "fix(ui): a",
-    "perf!: a",
-    "docs: feature list",
     "docs(builds): a",
-    "ci!: drop an input",
+    "ci: a",
+    "chore(deps): a",
     "refactor(api)!: a",
+    "chore(release-pr): a",
   ])("%s needs one", (title) => expect(needsChangeFile(title)).toBe(true));
-  test.each(["ci: a", "chore(deps): a", "documentation: a", "feature: a"])(
-    "%s does not",
-    (title) => expect(needsChangeFile(title)).toBe(false),
-  );
+  test("the release pull request does not", () =>
+    expect(needsChangeFile("chore(release): v0.3.14")).toBe(false));
 });
 
 // Captured before any suite changes into its scratch repository.

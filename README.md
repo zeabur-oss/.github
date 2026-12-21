@@ -113,10 +113,13 @@ example-proxy = []
 ## Change files
 
 A pull request that users notice adds a change file: `knope document-change` writes it to
-`.changeset/`. The Changeset check fails a `feat`, `fix`, `perf` or `docs` title, or any title with
-`!`, that has neither a change file nor the label `changelog: none`. A `docs` title needs one because
-the docs site shows the latest release: the change file puts the docs change in the release notes. Until `CHANGELOG.md` has a
-release, a `major` change file fails too: nothing is released, so nothing breaks.
+`.changeset/`. Every other pull request carries the label `changelog: none`. The Changeset check
+fails a pull request that has neither, whatever its title: a `chore` that moves a pin changes what
+users run, and the docs site shows the latest release. The release pull request, titled
+`chore(release): vX.Y.Z`, needs neither. The Renovate preset labels its pull requests
+`changelog: none`; remove the label and add a change file when users notice an update. Until
+`CHANGELOG.md` has a release, a `major` change file fails too: nothing is released, so nothing
+breaks.
 
 ```yaml
 name: Changeset
