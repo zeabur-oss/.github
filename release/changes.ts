@@ -73,10 +73,12 @@ export function changeFileProblem(
     return "its first line after the front matter is `# <summary>`";
 }
 
-// feat, fix and perf change what users see, and so does any breaking change (`!`).
+// feat, fix and perf change what users see, and so does any breaking change (`!`). docs does too:
+// the docs site shows the latest release, so a docs change reaches readers with the next release.
 export function needsChangeFile(title: string): boolean {
   return (
-    /^(feat|fix|perf)[(!:]/.test(title) || /^[a-z]+(\([^)]*\))?!:/.test(title)
+    /^(feat|fix|perf|docs)[(!:]/.test(title) ||
+    /^[a-z]+(\([^)]*\))?!:/.test(title)
   );
 }
 

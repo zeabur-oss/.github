@@ -113,8 +113,9 @@ example-proxy = []
 ## Change files
 
 A pull request that users notice adds a change file: `knope document-change` writes it to
-`.changeset/`. The Changeset check fails a `feat`, `fix` or `perf` title, or any title with `!`,
-that has neither a change file nor the label `changelog: none`. Until `CHANGELOG.md` has a
+`.changeset/`. The Changeset check fails a `feat`, `fix`, `perf` or `docs` title, or any title with
+`!`, that has neither a change file nor the label `changelog: none`. A `docs` title needs one because
+the docs site shows the latest release: the change file puts the docs change in the release notes. Until `CHANGELOG.md` has a
 release, a `major` change file fails too: nothing is released, so nothing breaks.
 
 ```yaml
