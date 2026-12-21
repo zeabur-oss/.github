@@ -94,10 +94,12 @@ describe("needsChangeFile", () => {
     "feat: a",
     "fix(ui): a",
     "perf!: a",
+    "docs: feature list",
+    "docs(builds): a",
     "ci!: drop an input",
     "refactor(api)!: a",
   ])("%s needs one", (title) => expect(needsChangeFile(title)).toBe(true));
-  test.each(["ci: a", "chore(deps): a", "docs: feature list", "feature: a"])(
+  test.each(["ci: a", "chore(deps): a", "documentation: a", "feature: a"])(
     "%s does not",
     (title) => expect(needsChangeFile(title)).toBe(false),
   );
