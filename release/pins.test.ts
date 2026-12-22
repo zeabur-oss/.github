@@ -9,6 +9,7 @@ import { Failure } from "./index";
 import {
   cargoPins,
   depsCurrent,
+  depsReport,
   findPins,
   flakePins,
   npmPins,
@@ -201,6 +202,30 @@ describe("depsCurrent", () => {
         "zeabur-oss/builder": "v0.3.2",
       }),
     );
+  });
+  test("the PR shows both ready and blocking pins before the required check", async () => {
+    const root = await repo({
+      "xtask/pins/zeabur-builder": "v0.3.1\n",
+      "web/package.json": '{"dependencies":{"@zeabur-oss/ui":"1.0.0"}}',
+    });
+    const report = await depsReport(
+      root,
+      latest({
+        "zeabur-oss/builder": "v0.3.2",
+        "@zeabur-oss/ui": "1.0.0",
+      }),
+    );
+    expect(report).toContain(
+      "zeabur-oss/builder | v0.3.1 | v0.3.2 | xtask/pins/zeabur-builder | Update required",
+    );
+    expect(report).toContain(
+      "@zeabur-oss/ui | 1.0.0 | 1.0.0 | web/package.json | Ready",
+    );
+  });
+  test("reports repositories with no pins without querying the registry", async () => {
+    expect(
+      await depsReport(await repo({ "package.json": "{}" }), latest({})),
+    ).toContain("No versioned");
   });
   test("one message lists each pin behind with its versions and files", async () => {
     const root = await repo({

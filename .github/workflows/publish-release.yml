@@ -1,0 +1,20 @@
+name: Publish verified release
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Publish the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --tag "$VERSION" --verify-tag --draft=false

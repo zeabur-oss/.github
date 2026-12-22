@@ -1,19 +1,15 @@
 name: Release pull request
 
-# Run by hand: knope turns the change files in .changeset/ into the next CHANGELOG.md section and
-# version (knope.toml's prepare-release workflow, which may run the caller's own steps), and
-# zeabur-oss-bot opens `chore(release): vX.Y.Z` from release/next into main. One release pull request at a time: merge
-# or close it before preparing another. With a pre-release label, knope writes vX.Y.Z-<label>.N
-# with every change since the last normal release and keeps the change files for it. Once that pull
-# request is merged, zeabur-oss-bot tags the last commit that changed CHANGELOG.md with the newest
-# section's version, unless that tag exists. That starts the caller's release; a tag pushed with
-# GITHUB_TOKEN would start no workflow. The caller runs this on a push to main that changes
-# CHANGELOG.md or its own release-pr.yml. The caller's release creates the draft release with its
-# files, so a draft is never published without them. No release pull request opens while a pin of
-# another zeabur-oss release in the caller's files is older than that release (deps-current).
+# With automatic enabled, main keeps one release/next PR up to date. The release
+# commit starts the tag workflow instead of immediately preparing another release.
+# Manual dispatch still selects an explicit version or a prerelease label.
 on:
   workflow_call:
     inputs:
+      automatic:
+        description: Refresh the preview on main. Callers also require release-check.yml in CI.
+        type: boolean
+        default: false
       version:
         description: The version to release instead of the one the change files give (v0.2.0); empty for theirs.
         type: string
@@ -40,7 +36,14 @@ permissions:
 
 jobs:
   prepare:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pull-requests: read
+    needs: tag
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'workflow_dispatch' ||
+           (inputs.automatic && needs.tag.result == 'success' && !needs.tag.outputs.tag)) }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout }}
     steps:
@@ -48,34 +51,87 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: zeabur-oss/.github/actions/ci-setup@504fcd8ea660e3472c75ced3b1ecfb45f6618cf0 # main
+      - id: preview
+        name: Select the next version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            if ! git ls-files --error-unmatch '.changeset/*.md' >/dev/null 2>&1; then
+              echo "No pending changesets"
+              exit 0
+            fi
+            # Keep an explicit version or prerelease across subsequent pushes. Never
+            # use text from a pull request as shell code or as an Actions expression.
+            body=$(gh pr list --base main --head release/next --json body,isCrossRepository \
+              --jq '.[] | select(.isCrossRepository == false) | if .body == "" then "unmanaged" else .body end')
+            if [[ -n $body ]]; then
+              pattern='^<!-- release version=([v0-9A-Za-z.-]*) prerelease=([a-z]*) -->'
+              if [[ ! $body =~ $pattern ]]; then
+                echo "Leaving an existing unmanaged release PR alone"
+                exit 0
+              fi
+              VERSION=${BASH_REMATCH[1]}
+              PRERELEASE=${BASH_REMATCH[2]}
+            fi
+          fi
+          [[ $VERSION =~ ^[v0-9A-Za-z.-]*$ && $PRERELEASE =~ ^[a-z]*$ ]] || exit 1
+          {
+            echo "run=true"
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.preview.outputs.run
+        uses: zeabur-oss/.github/actions/ci-setup@504fcd8ea660e3472c75ced3b1ecfb45f6618cf0 # main
       - name: Install the packages
+        if: steps.preview.outputs.run
         run: nix develop --command bun install --frozen-lockfile
-      - name: Every zeabur-oss pin is the latest release
+      - name: Require current dependencies for manual-only callers
+        if: ${{ !inputs.automatic }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: nix develop --command bun x zeabur-oss-release deps-current
       - id: knope
+        if: steps.preview.outputs.run
         name: Prepare the release with knope
         env:
-          VERSION: ${{ inputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          VERSION: ${{ steps.preview.outputs.version }}
+          PRERELEASE: ${{ steps.preview.outputs.prerelease }}
         run: |
           tag=$(nix develop --command bun x zeabur-oss-release prepare-release --version="$VERSION" --prerelease="$PRERELEASE")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - id: notes
+        if: steps.preview.outputs.run
         name: Write the pull request body
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.knope.outputs.tag }}
+          VERSION: ${{ steps.preview.outputs.version }}
+          PRERELEASE: ${{ steps.preview.outputs.prerelease }}
+          AUTOMATIC: ${{ inputs.automatic }}
         run: |
+          delimiter=$(uuidgen)
           {
-            echo 'body<<EOF'
-            echo "Merging this tags the merge commit $TAG, which starts the release. Edit CHANGELOG.md on this branch first if the section should read differently."
+            echo "body<<$delimiter"
+            if [[ $AUTOMATIC == true ]]; then
+              echo "<!-- release version=$VERSION prerelease=$PRERELEASE -->"
+              echo "Merging starts the $TAG release. Edit changesets on main to update these notes."
+              echo
+              echo "### Release dependencies"
+              echo
+              nix develop -c bun x zeabur-oss-release deps-report ||
+                echo "Dependency lookup failed. See the required CI check before merging."
+            else
+              echo "Merging starts the $TAG release. Edit CHANGELOG.md on this branch to update these notes."
+            fi
             echo
             nix develop --command bun x zeabur-oss-release notes CHANGELOG.md "$TAG"
-            echo 'EOF'
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
-      - uses: zeabur-oss/.github/actions/bot-pr@504fcd8ea660e3472c75ced3b1ecfb45f6618cf0 # main
+      - if: steps.preview.outputs.run
+        uses: zeabur-oss/.github/actions/bot-pr@504fcd8ea660e3472c75ced3b1ecfb45f6618cf0 # main
         with:
           client-id: ${{ vars.ZEABUR_OSS_BOT_CLIENT_ID }}
           private-key: ${{ secrets.private-key }}
@@ -84,6 +140,8 @@ jobs:
           body: ${{ steps.notes.outputs.body }}
 
   tag:
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
@@ -95,7 +153,10 @@ jobs:
         run: |
           version=$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_SHA" \
             -H "Accept: application/vnd.github.raw" | awk '/^## [^ ]+ \(/ && !v { v = $2 } END { print v }')
-          [ -n "$version" ] || { echo "CHANGELOG.md has no release section"; exit 1; }
+          if [[ -z $version ]]; then
+            echo "No release yet"
+            exit 0
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" --silent 2>/dev/null; then
             echo "v$version is already tagged"
             exit 0
