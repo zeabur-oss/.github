@@ -138,11 +138,11 @@ and the version to the manifest in `versioned_files`.
 
 ## Releasing
 
-1. With `automatic: true`, a push to main with pending change files opens or refreshes
+1. A push to main with pending change files opens or refreshes
    `release/next`. Edit the source changesets on main. The bot regenerates the branch.
    Dispatch the workflow for a version override or a prerelease label. Further pushes retain
    that choice until the PR closes. Withdrawing the last change closes a managed preview
-   unless it has an explicit version. Close any legacy hand-edited release PR before opting in.
+   unless it has an explicit version. Close any legacy hand-edited release PR before upgrading.
 2. Review the changelog and dependency table. To rehearse, run Release with the version.
 3. Merge the PR. The bot tags the changelog commit. For GitHub releases the tag workflow
    signs the assets, verifies the draft and calls `publish-release.yml` after every platform
@@ -152,8 +152,9 @@ A tag is `vX.Y.Z` ([SemVer](https://semver.org/spec/v2.0.0.html)). `vX.Y.Z-rc.N`
 and is never marked latest. Before 1.0, a `major` change file makes a minor release and `minor`
 makes a patch.
 
-Automatic callers pin the release CLI with `deps-report` and add the following job to
-CI, including `release-dependencies` in the required aggregate job's `needs`:
+Upgrade the workflow and the release CLI together. Include the push paths and permissions
+shown below, add this job to CI, and include `release-dependencies` in the required aggregate
+job's `needs`:
 
 ```yaml
 release-dependencies:
@@ -161,7 +162,7 @@ release-dependencies:
 ```
 
 The table is a snapshot. CI runs `zeabur-oss-release deps-current` again on the preview
-and when a release enters the merge queue. Manual-only callers still check before opening the PR. It reads the repository's tracked files
+and when a release enters the merge queue. The check reads the repository's tracked files
 for pins of other zeabur-oss releases: git dependencies with a `tag` on `github.com/zeabur-oss/<repo>`
 in `Cargo.toml`, `github:zeabur-oss/<repo>/<tag>` inputs and `releases/download/<tag>/` URLs in
 `flake.nix`, `xtask/pins/zeabur-<repo>` files, and `@zeabur-oss/*` versions in `package.json`
@@ -203,7 +204,6 @@ jobs:
   release-pr:
     uses: zeabur-oss/.github/.github/workflows/release-pr.yml@<sha> # main
     with:
-      automatic: true
       version: ${{ inputs.version }}
       prerelease: ${{ inputs.prerelease }}
     secrets:

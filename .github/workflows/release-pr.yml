@@ -1,15 +1,11 @@
 name: Release pull request
 
-# With automatic enabled, main keeps one release/next PR up to date. The release
+# A push to main keeps one release/next PR up to date. The release
 # commit starts the tag workflow instead of immediately preparing another release.
 # Manual dispatch still selects an explicit version or a prerelease label.
 on:
   workflow_call:
     inputs:
-      automatic:
-        description: Refresh the preview on main. Callers also require release-check.yml in CI.
-        type: boolean
-        default: false
       version:
         description: The version to release instead of the one the change files give (v0.2.0); empty for theirs.
         type: string
@@ -43,7 +39,7 @@ jobs:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' &&
           (github.event_name == 'workflow_dispatch' ||
-           (inputs.automatic && needs.tag.result == 'success' && !needs.tag.outputs.tag)) }}
+           (needs.tag.result == 'success' && !needs.tag.outputs.tag)) }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout }}
     steps:
@@ -105,11 +101,6 @@ jobs:
       - name: Install the packages
         if: steps.preview.outputs.run
         run: nix develop --command bun install --frozen-lockfile
-      - name: Require current dependencies for manual-only callers
-        if: ${{ !inputs.automatic }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: nix develop --command bun x zeabur-oss-release deps-current
       - id: knope
         if: steps.preview.outputs.run
         name: Prepare the release with knope
@@ -127,22 +118,17 @@ jobs:
           TAG: ${{ steps.knope.outputs.tag }}
           VERSION: ${{ steps.preview.outputs.version }}
           PRERELEASE: ${{ steps.preview.outputs.prerelease }}
-          AUTOMATIC: ${{ inputs.automatic }}
         run: |
           delimiter=$(uuidgen)
           {
             echo "body<<$delimiter"
-            if [[ $AUTOMATIC == true ]]; then
-              echo "<!-- release version=$VERSION prerelease=$PRERELEASE -->"
-              echo "Merging starts the $TAG release. Edit changesets on main to update these notes."
-              echo
-              echo "### Release dependencies"
-              echo
-              nix develop -c bun x zeabur-oss-release deps-report ||
-                echo "Dependency lookup failed. See the required CI check before merging."
-            else
-              echo "Merging starts the $TAG release. Edit CHANGELOG.md on this branch to update these notes."
-            fi
+            echo "<!-- release version=$VERSION prerelease=$PRERELEASE -->"
+            echo "Merging starts the $TAG release. Edit changesets on main to update these notes."
+            echo
+            echo "### Release dependencies"
+            echo
+            nix develop -c bun x zeabur-oss-release deps-report ||
+              echo "Dependency lookup failed. See the required CI check before merging."
             echo
             nix develop --command bun x zeabur-oss-release notes CHANGELOG.md "$TAG"
             echo "$delimiter"
