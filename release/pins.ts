@@ -169,9 +169,7 @@ export const latestOf: Latest = (dep) =>
 
 const plain = (version: string) => version.replace(/^v/, "");
 
-// Fails with one message that lists every pin behind its latest release: the dependency, the
-// pinned and the latest version, and the files. A lookup that fails fails the check as well.
-export async function depsCurrent(root = ".", latest: Latest = latestOf) {
+async function versions(root: string, latest: Latest) {
   const pins = findPins(await trackedFiles(root));
   const deps = [...new Set(pins.map((p) => p.dep))];
   const newest = new Map(
@@ -186,6 +184,33 @@ export async function depsCurrent(root = ".", latest: Latest = latestOf) {
       }),
     ),
   );
+  return { pins, newest };
+}
+
+export async function depsReport(root = ".", latest: Latest = latestOf) {
+  const { pins, newest } = await versions(root, latest);
+  if (!pins.length) return "No versioned Zeabur OSS dependencies.";
+  const rows = pins.map(({ dep, version, file }) => {
+    const target = newest.get(dep)!;
+    const status =
+      Bun.semver.order(plain(version), plain(target)) < 0
+        ? "Update required"
+        : "Ready";
+    return [dep, version, target, file, status]
+      .map((value) => value.replaceAll("|", "\\|").replaceAll("\n", " "))
+      .join(" | ");
+  });
+  return [
+    "Dependency | Pinned | Latest stable | File | Status",
+    "--- | --- | --- | --- | ---",
+    ...new Set(rows),
+  ].join("\n");
+}
+
+// Fails with one message that lists every pin behind its latest release: the dependency, the
+// pinned and the latest version, and the files. A lookup that fails fails the check as well.
+export async function depsCurrent(root = ".", latest: Latest = latestOf) {
+  const { pins, newest } = await versions(root, latest);
   const behind = new Map<string, { pin: Pin; files: Set<string> }>();
   for (const pin of pins) {
     const now = newest.get(pin.dep)!;

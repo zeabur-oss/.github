@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   changeset:
-    name: changeset
+    name: Validate changesets
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     steps:

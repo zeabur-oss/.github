@@ -1,0 +1,21 @@
+name: Check release dependencies
+description: Check the release preview and the actual version change in the merge queue.
+runs:
+  using: composite
+  steps:
+    - name: Compare pinned dependencies with published versions
+      shell: bash
+      env:
+        BASE: ${{ github.event.merge_group.base_sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [[ -n $BASE ]]; then
+          manifest=CHANGELOG.md
+          if [[ ! -f $manifest ]]; then manifest=Cargo.toml; fi
+          if git diff --quiet "$BASE" HEAD -- "$manifest"; then
+            echo "The merge group does not change $manifest."
+            exit 0
+          fi
+        fi
+        nix develop -c bun install --frozen-lockfile
+        nix develop -c bun x zeabur-oss-release deps-current

@@ -1,0 +1,47 @@
+name: Check CI results
+description: Fail on failed or cancelled dependencies. Link to the failed jobs in this run.
+inputs:
+  results:
+    description: The calling job's needs context as JSON.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check required jobs
+      shell: bash
+      env:
+        RESULTS: ${{ inputs.results }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        failed=$(jq -r '
+          to_entries
+          | map(select(.value.result == "failure" or .value.result == "cancelled"))
+          | map(.key + " (" + .value.result + ")")
+          | join(", ")
+        ' <<< "$RESULTS")
+        if [[ -z $failed ]]; then
+          echo "All required jobs passed or were skipped."
+          exit 0
+        fi
+
+        # The API enriches the report. Only needs decides whether this check passes.
+        echo "::error title=CI failed::$failed"
+        {
+          echo "### $failed"
+          echo
+          echo "[Open this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          echo
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        if gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" |
+          jq -r '
+            .jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")
+            | select(.name | test("(^| / )(ci / ok|check / ok|smoke-ok)$") | not)
+            | (.steps // [] | map(select(.conclusion == "failure") | .name) | join(", ")) as $steps
+            | "- [\(.name)](\(.html_url)) — \(if $steps == "" then .conclusion else $steps end)"
+          ' >> "$GITHUB_STEP_SUMMARY"; then
+          echo "See the run summary for failed jobs and steps."
+        else
+          echo "Could not fetch job links. Open the run for details."
+        fi
+        exit 1

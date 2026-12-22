@@ -77,9 +77,13 @@ jobs:
     needs: [lint, kubernetes]
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      - name: Report failed jobs
+        uses: zeabur-oss/.github/actions/ci-result@<sha> # main
+        with:
+          results: ${{ toJSON(needs) }}
 ```
 
 ### Crate levels
@@ -138,20 +142,34 @@ and the version to the manifest in `versioned_files`.
 
 ## Releasing
 
-1. Run the Release pull request workflow, with `prerelease: rc` for a release candidate. It stops
-   before it opens the pull request if a pin of another zeabur-oss release is behind (see below).
-   Check the pull request it opens, and edit `CHANGELOG.md` on its branch if needed.
-2. To rehearse, run the Release workflow by hand with the version. A rehearsal publishes nothing.
-3. Merge the release pull request. zeabur-oss-bot tags it, and the tag's Release workflow creates
-   the draft release with all its files, then verifies it.
-4. When the Release workflow has passed, check the draft and publish it. A published release
-   can't change and takes no more files.
+1. A push to main with pending change files opens or refreshes
+   `release/next`. Edit the source changesets on main. The bot regenerates the branch.
+   Dispatch the workflow for a version override or a prerelease label. Further pushes retain
+   that choice until the PR closes. Withdrawing the last change closes a managed preview
+   unless it has an explicit version. Close any legacy hand-edited release PR before upgrading.
+2. Review the changelog and dependency table. To rehearse, run Release with the version.
+3. Merge the PR. The bot tags the changelog commit. For GitHub releases the tag workflow
+   signs the assets, verifies the draft and calls `publish-release.yml` after every platform
+   passes. npm callers publish the tag directly.
 
 A tag is `vX.Y.Z` ([SemVer](https://semver.org/spec/v2.0.0.html)). `vX.Y.Z-rc.N` is a pre-release
 and is never marked latest. Before 1.0, a `major` change file makes a minor release and `minor`
 makes a patch.
 
-The workflow first runs `zeabur-oss-release deps-current`. It reads the repository's tracked files
+Upgrade the workflows and the release CLI together. In the required lint job, check out
+the full history on merge groups and add this step after setting up Nix:
+
+```yaml
+- name: Check release dependencies
+  if: github.head_ref == 'release/next' || github.event_name == 'merge_group'
+  uses: zeabur-oss/.github/actions/release-check@<sha> # main
+```
+
+For repositories with a standard `scripts/ci/test.sh`, use `actions/ci-test` after Nix setup.
+It keeps the script's exit code and lists the first Rust or Bun failures in the run summary.
+
+The table is a snapshot. CI runs `zeabur-oss-release deps-current` again on the preview
+and when a release enters the merge queue. The check reads the repository's tracked files
 for pins of other zeabur-oss releases: git dependencies with a `tag` on `github.com/zeabur-oss/<repo>`
 in `Cargo.toml`, `github:zeabur-oss/<repo>/<tag>` inputs and `releases/download/<tag>/` URLs in
 `flake.nix`, `xtask/pins/zeabur-<repo>` files, and `@zeabur-oss/*` versions in `package.json`
@@ -173,9 +191,19 @@ on:
         default: ""
   push:
     branches: [main]
-    paths: [CHANGELOG.md, .github/workflows/release-pr.yml]
+    paths:
+      [
+        ".changeset/**",
+        CHANGELOG.md,
+        .github/workflows/release-pr.yml,
+        "**/Cargo.toml",
+        "**/package.json",
+        "**/flake.nix",
+        "xtask/pins/**",
+      ]
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   group: release-pr-${{ github.ref }}
   cancel-in-progress: false
@@ -191,7 +219,18 @@ jobs:
 
 ### The Release workflow
 
-Each repository writes its own `.github/workflows/release.yml`, with these jobs:
+Keep signing and attestations in the caller so verifier identities stay unchanged. The
+published files come from the verified draft. In the caller's `.github/workflows/release.yml`:
+
+```yaml
+publish-release:
+  needs: verify
+  permissions:
+    contents: write
+  uses: zeabur-oss/.github/.github/workflows/publish-release.yml@<sha> # main
+```
+
+The preceding jobs are:
 
 - `check`: `zeabur-oss-release check-tag`, with each version the repository's manifests give, and
   `--rehearsal` on a manual run.
