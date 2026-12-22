@@ -59,22 +59,25 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           if [[ $GITHUB_EVENT_NAME == push ]]; then
-            if ! git ls-files --error-unmatch '.changeset/*.md' >/dev/null 2>&1; then
-              echo "No pending changesets"
-              exit 0
-            fi
             # Keep an explicit version or prerelease across subsequent pushes. Never
             # use text from a pull request as shell code or as an Actions expression.
-            body=$(gh pr list --base main --head release/next --json body,isCrossRepository \
-              --jq '.[] | select(.isCrossRepository == false) | if .body == "" then "unmanaged" else .body end')
+            body=$(gh pr list --base main --head release/next --json number,body,isCrossRepository,author \
+              --jq '.[] | select(.isCrossRepository == false) | if .author.login == "app/zeabur-oss-bot" or .author.login == "zeabur-oss-bot[bot]" then "\(.number) \(.body)" else "unmanaged" end')
             if [[ -n $body ]]; then
-              pattern='^<!-- release version=([v0-9A-Za-z.-]*) prerelease=([a-z]*) -->'
+              pattern='^([0-9]+) <!-- release version=([v0-9A-Za-z.-]*) prerelease=([a-z]*) -->'
               if [[ ! $body =~ $pattern ]]; then
                 echo "Leaving an existing unmanaged release PR alone"
                 exit 0
               fi
-              VERSION=${BASH_REMATCH[1]}
-              PRERELEASE=${BASH_REMATCH[2]}
+              number=${BASH_REMATCH[1]}
+              VERSION=${BASH_REMATCH[2]}
+              PRERELEASE=${BASH_REMATCH[3]}
+            fi
+            changes=$(git ls-files '.changeset/*.md')
+            if [[ -z $changes && -z $VERSION ]]; then
+              echo "No pending changesets"
+              if [[ -n ${number:-} ]]; then echo "close=$number" >> "$GITHUB_OUTPUT"; fi
+              exit 0
             fi
           fi
           [[ $VERSION =~ ^[v0-9A-Za-z.-]*$ && $PRERELEASE =~ ^[a-z]*$ ]] || exit 1
@@ -83,6 +86,20 @@ jobs:
             echo "version=$VERSION"
             echo "prerelease=$PRERELEASE"
           } >> "$GITHUB_OUTPUT"
+      - id: close-token
+        if: steps.preview.outputs.close
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.ZEABUR_OSS_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.private-key }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+      - name: Close the withdrawn preview
+        if: steps.preview.outputs.close
+        env:
+          GH_TOKEN: ${{ steps.close-token.outputs.token }}
+          NUMBER: ${{ steps.preview.outputs.close }}
+        run: gh pr close "$NUMBER"
       - if: steps.preview.outputs.run
         uses: zeabur-oss/.github/actions/ci-setup@504fcd8ea660e3472c75ced3b1ecfb45f6618cf0 # main
       - name: Install the packages

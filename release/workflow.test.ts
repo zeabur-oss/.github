@@ -18,7 +18,7 @@ function select(body: string, env: Record<string, string> = {}) {
       "pipefail",
       "-c",
       [
-        'git() { return "$GIT_STATUS"; }',
+        'git() { echo "$CHANGES"; }',
         'gh() { echo "$BODY"; }',
         "GITHUB_OUTPUT=$(mktemp)",
         `trap 'rm -f "$GITHUB_OUTPUT"' EXIT`,
@@ -32,7 +32,7 @@ function select(body: string, env: Record<string, string> = {}) {
       env: {
         ...process.env,
         BODY: body,
-        GIT_STATUS: "0",
+        CHANGES: ".changeset/fix.md",
         GITHUB_EVENT_NAME: "push",
         VERSION: "",
         PRERELEASE: "",
@@ -46,26 +46,36 @@ function select(body: string, env: Record<string, string> = {}) {
 
 test("new changes start one preview and an empty tree skips it", () => {
   expect(select("")).toContain("run=true");
-  expect(select("", { GIT_STATUS: "1" })).not.toContain("run=true");
+  expect(select("", { CHANGES: "" })).not.toContain("run=true");
 });
 test("a manual choice survives a refresh", () => {
-  expect(select("<!-- release version= prerelease=rc -->\nNotes")).toContain(
+  expect(select("42 <!-- release version= prerelease=rc -->\nNotes")).toContain(
     "prerelease=rc",
   );
-  expect(select("<!-- release version=v1.0.0 prerelease= -->")).toContain(
+  expect(select("42 <!-- release version=v1.0.0 prerelease= -->")).toContain(
     "version=v1.0.0",
   );
   expect(
     select("", {
       GITHUB_EVENT_NAME: "workflow_dispatch",
       VERSION: "v2.0.0",
-      GIT_STATUS: "1",
+      CHANGES: "",
     }),
   ).toContain("version=v2.0.0");
 });
 test("an old or edited PR without a valid marker is left alone", () => {
   expect(select("Manual notes")).not.toContain("run=true");
   expect(
-    select("<!-- release version=v1.2.3\nother=x prerelease= -->"),
+    select("42 <!-- release version=v1.2.3\nother=x prerelease= -->"),
   ).not.toContain("run=true");
+});
+test("withdrawing the last change closes only a managed automatic preview", () => {
+  const empty = { CHANGES: "" };
+  expect(select("42 <!-- release version= prerelease= -->", empty)).toContain(
+    "close=42",
+  );
+  expect(
+    select("42 <!-- release version=v1.0.0 prerelease= -->", empty),
+  ).not.toContain("close=");
+  expect(select("unmanaged", empty)).not.toContain("close=");
 });

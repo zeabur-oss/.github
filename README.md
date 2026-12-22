@@ -141,7 +141,8 @@ and the version to the manifest in `versioned_files`.
 1. With `automatic: true`, a push to main with pending change files opens or refreshes
    `release/next`. Edit the source changesets on main. The bot regenerates the branch.
    Dispatch the workflow for a version override or a prerelease label. Further pushes retain
-   that choice until the PR closes. Close any legacy hand-edited release PR before opting in.
+   that choice until the PR closes. Withdrawing the last change closes a managed preview
+   unless it has an explicit version. Close any legacy hand-edited release PR before opting in.
 2. Review the changelog and dependency table. To rehearse, run Release with the version.
 3. Merge the PR. The bot tags the changelog commit. For GitHub releases the tag workflow
    signs the assets, verifies the draft and calls `publish-release.yml` after every platform
