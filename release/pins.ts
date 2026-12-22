@@ -203,7 +203,7 @@ export async function depsReport(root = ".", latest: Latest = latestOf) {
   return [
     "Dependency | Pinned | Latest stable | File | Status",
     "--- | --- | --- | --- | ---",
-    ...rows,
+    ...new Set(rows),
   ].join("\n");
 }
 

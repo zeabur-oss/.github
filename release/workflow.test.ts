@@ -20,14 +20,18 @@ function select(body: string, env: Record<string, string> = {}) {
       [
         'git() { return "$GIT_STATUS"; }',
         'gh() { echo "$BODY"; }',
+        "GITHUB_OUTPUT=$(mktemp)",
+        `trap 'rm -f "$GITHUB_OUTPUT"' EXIT`,
+        "(",
         preview,
+        ") >/dev/null",
+        'cat "$GITHUB_OUTPUT"',
       ].join("\n"),
     ],
     {
       env: {
         ...process.env,
         BODY: body,
-        GITHUB_OUTPUT: "/dev/stdout",
         GIT_STATUS: "0",
         GITHUB_EVENT_NAME: "push",
         VERSION: "",
@@ -36,7 +40,7 @@ function select(body: string, env: Record<string, string> = {}) {
       },
     },
   );
-  expect(result.exitCode).toBe(0);
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
   return result.stdout.toString();
 }
 
