@@ -77,9 +77,13 @@ jobs:
     needs: [lint, kubernetes]
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      - name: Report failed jobs
+        uses: zeabur-oss/.github/actions/ci-result@<sha> # main
+        with:
+          results: ${{ toJSON(needs) }}
 ```
 
 ### Crate levels
@@ -152,14 +156,17 @@ A tag is `vX.Y.Z` ([SemVer](https://semver.org/spec/v2.0.0.html)). `vX.Y.Z-rc.N`
 and is never marked latest. Before 1.0, a `major` change file makes a minor release and `minor`
 makes a patch.
 
-Upgrade the workflow and the release CLI together. Include the push paths and permissions
-shown below, add this job to CI, and include `release-dependencies` in the required aggregate
-job's `needs`:
+Upgrade the workflows and the release CLI together. In the required lint job, check out
+the full history on merge groups and add this step after setting up Nix:
 
 ```yaml
-release-dependencies:
-  uses: zeabur-oss/.github/.github/workflows/release-check.yml@<sha> # main
+- name: Check release dependencies
+  if: github.head_ref == 'release/next' || github.event_name == 'merge_group'
+  uses: zeabur-oss/.github/actions/release-check@<sha> # main
 ```
+
+For repositories with a standard `scripts/ci/test.sh`, use `actions/ci-test` after Nix setup.
+It keeps the script's exit code and lists the first Rust or Bun failures in the run summary.
 
 The table is a snapshot. CI runs `zeabur-oss-release deps-current` again on the preview
 and when a release enters the merge queue. The check reads the repository's tracked files

@@ -1,0 +1,31 @@
+name: Run repository tests
+description: Run the local test script and surface failures from Rust and Bun in the job summary.
+runs:
+  using: composite
+  steps:
+    - name: Run tests
+      shell: bash
+      run: |
+        set -o pipefail
+        log=$(mktemp)
+        trap 'rm -f "$log"' EXIT
+        if nix develop -c scripts/ci/test.sh 2>&1 | tee "$log"; then
+          exit 0
+        else
+          status=$?
+        fi
+
+        # Keep the original failure even if the test runner produced no recognizable output.
+        echo "::error title=Tests failed::Reproduce with nix develop -c scripts/ci/test.sh"
+        {
+          echo '### Test failure'
+          # shellcheck disable=SC2016
+          echo 'Run locally with `nix develop -c scripts/ci/test.sh`.'
+          echo
+          sed -E $'s/\033[[][0-9;]*m//g' "$log" |
+            awk '/^[[:space:]]*(FAIL |\(fail\) |thread .*panicked at |test .* \.\.\. FAILED)/ && !seen[$0]++ {
+              if (++count <= 12) print "    " substr($0, 1, 300)
+            }
+            END { if (!count) print "See the test step for the full log." }'
+        } >> "$GITHUB_STEP_SUMMARY" || true
+        exit "$status"

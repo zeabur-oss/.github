@@ -58,7 +58,13 @@ jobs:
             # Keep an explicit version or prerelease across subsequent pushes. Never
             # use text from a pull request as shell code or as an Actions expression.
             body=$(gh pr list --base main --head release/next --json number,body,isCrossRepository,author \
-              --jq '.[] | select(.isCrossRepository == false) | if .author.login == "app/zeabur-oss-bot" or .author.login == "zeabur-oss-bot[bot]" then "\(.number) \(.body)" else "unmanaged" end')
+              --jq '
+                .[] | select(.isCrossRepository == false)
+                | if .author.login == "app/zeabur-oss-bot" or .author.login == "zeabur-oss-bot[bot]"
+                  then "\(.number) \(.body)"
+                  else "unmanaged"
+                  end
+              ')
             if [[ -n $body ]]; then
               pattern='^([0-9]+) <!-- release version=([v0-9A-Za-z.-]*) prerelease=([a-z]*) -->'
               if [[ ! $body =~ $pattern ]]; then
