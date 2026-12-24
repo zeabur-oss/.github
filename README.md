@@ -25,6 +25,7 @@ runs the same way locally. Each script is bash that starts with `set -euo pipefa
 - `actions/ci-setup` installs Nix. `rust-cache: true` also installs kache; run Cargo as
   `kache cargo -- <command>`. Release jobs pass `nix-cache: false`: the GitHub cache of the Nix
   store is unsigned and runs of main write to it, so a release substitutes only from signed caches.
+  Those jobs install Nix with the Determinate installer, every other job with nix-quick-install.
 - Short checks share one job, `lint.sh`. It runs jactionlint on the workflows.
 - Slow jobs run only in the merge queue, on a schedule, by hand or on a tag (the `if:` below).
 - `ok` needs every job and fails when one failed or was cancelled.

@@ -14,11 +14,17 @@ inputs:
     description: >-
       "false" to leave out the GitHub cache of the Nix store. That cache is unsigned and every run
       of main writes to it, so release jobs substitute only from signed caches and build the rest.
+      They also install Nix with the Determinate installer.
     default: "true"
 runs:
   using: composite
   steps:
-    - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
+    # Unpacks a store with Nix in it, without a daemon: about 10 seconds faster than the installer
+    # below. It does not check the hash of its download, so release jobs do not use it.
+    - if: inputs.nix-cache == 'true'
+      uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+    - if: inputs.nix-cache != 'true'
+      uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
     - if: inputs.nix-cache == 'true'
       uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
       with:
