@@ -103,7 +103,7 @@ jobs:
           NUMBER: ${{ steps.preview.outputs.close }}
         run: gh pr close "$NUMBER"
       - if: steps.preview.outputs.run
-        uses: zeabur-oss/.github/actions/ci-setup@504fcd8ea660e3472c75ced3b1ecfb45f6618cf0 # main
+        uses: zeabur-oss/.github/actions/ci-setup@04f6352ae505034516bbe14e08f1727367a897ec # main
       - name: Install the packages
         if: steps.preview.outputs.run
         run: nix develop --command bun install --frozen-lockfile
@@ -140,7 +140,7 @@ jobs:
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
       - if: steps.preview.outputs.run
-        uses: zeabur-oss/.github/actions/bot-pr@504fcd8ea660e3472c75ced3b1ecfb45f6618cf0 # main
+        uses: zeabur-oss/.github/actions/bot-pr@04f6352ae505034516bbe14e08f1727367a897ec # main
         with:
           client-id: ${{ vars.ZEABUR_OSS_BOT_CLIENT_ID }}
           private-key: ${{ secrets.private-key }}
