@@ -24,10 +24,10 @@ only when its pin moves:
 3. After merging, Renovate moves each caller's pins in its next run; review its pull request and
    let each repository's CI pass before relying on the change.
 
-`Lint` runs jactionlint (with shellcheck) on every workflow here, and the tests of
-[`zeabur-oss-release`](release/README.md); run them locally with `nix develop`, then `jactionlint`,
-`bun install`, `bun fmt --check .`, `bun check release/ checks/` and `bun test release/` (with Docker). Without the dev shell, jactionlint alone is
-`nix shell nixpkgs#jactionlint nixpkgs#shellcheck --command jactionlint`.
+`Lint` runs arbitre (with shellcheck) on every workflow here, and the tests of
+[`zeabur-oss-release`](release/README.md); run them locally with `nix develop`, then `arbitre`,
+`bun install`, `bun fmt --check .`, `bun check release/ checks/` and `bun test release/` (with Docker). Without the dev shell, arbitre alone is
+`nix shell nixpkgs#arbitre nixpkgs#shellcheck --command arbitre`.
 
 The dev shell installs a pre-commit hook that runs the format check (`scripts/ci/lint.sh fmt`).
 
