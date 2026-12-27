@@ -7,7 +7,7 @@ case "${1:-all}" in
   fmt) nixfmt --check flake.nix ;;
   all)
     nixfmt --check flake.nix
-    jactionlint
+    arbitre
     shellcheck scripts/ci/*.sh scripts/hooks/pre-commit
     ;;
   *) echo "usage: lint.sh [fmt]" >&2; exit 2 ;;

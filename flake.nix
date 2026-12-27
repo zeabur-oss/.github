@@ -31,21 +31,43 @@
               inherit system;
               overlays = [
                 nix-bun.overlays.default
-                # Newer than nixpkgs; its tests need the network and a .git directory. Drop this
-                # when nixpkgs has 2.6.0 or later.
-                (final: prev: {
-                  jactionlint = prev.jactionlint.overrideAttrs (old: rec {
-                    version = "2.6.0";
-                    src = final.fetchFromGitHub {
-                      owner = "jdx";
-                      repo = "jactionlint";
-                      tag = "v${version}";
-                      hash = "sha256-ikUVmurWrKP18XMth0lhnsvF0JT4gVoiNGTN+5AAL3U=";
+                # arbitre's own release. The nixpkgs build has a test that needs the network, so the
+                # Linux package is not in the binary cache and does not build. Drop this when it is.
+                (
+                  final: prev:
+                  let
+                    version = "3.1.0";
+                    archive =
+                      {
+                        x86_64-linux = {
+                          platform = "linux_amd64";
+                          hash = "sha256-FY/GI2baNM80YeK2BspkAmxiu8HIWy5Ll9MaZO2aE+k=";
+                        };
+                        aarch64-linux = {
+                          platform = "linux_arm64";
+                          hash = "sha256-4K2qSRxAWR5iIMJ8MFEkvPnd6NDI39kmSWWpLnuJMVY=";
+                        };
+                        aarch64-darwin = {
+                          platform = "darwin_arm64";
+                          hash = "sha256-kwRZ2Y4wBsXR2zdYlxl18IDS5JYAQVpIyFbZXwI/UuQ=";
+                        };
+                      }
+                      .${system};
+                  in
+                  {
+                    arbitre = final.stdenvNoCC.mkDerivation {
+                      pname = "arbitre";
+                      inherit version;
+                      src = final.fetchurl {
+                        url = "https://github.com/jdx/arbitre/releases/download/v${version}/arbitre_${version}_${archive.platform}.tar.gz";
+                        inherit (archive) hash;
+                      };
+                      sourceRoot = ".";
+                      dontFixup = true;
+                      installPhase = "install -Dm755 arbitre $out/bin/arbitre";
                     };
-                    vendorHash = "sha256-jf7hKPnaSl4iTYT0mtRRAEmgLKAA/lj0vSVoO9+iOvw=";
-                    doCheck = false;
-                  });
-                })
+                  }
+                )
               ];
             }
           )
@@ -64,7 +86,7 @@
             cosign
             gh
             kubernetes-helm
-            jactionlint
+            arbitre
             shellcheck
             jq
             ripgrep
