@@ -7,6 +7,14 @@ call to crane, helm, cosign or gh. A repository's own `release.yml` runs them as
 `bun x zeabur-oss-release <command>` and keeps what is its own: what to build, how to smoke it,
 which assets exist.
 
+## After an interruption
+
+Rerun the failed publish job for the same tag with the original tested image archives and packaged
+chart. Keep the same platform order and tool versions. The job checks every digest first, copies
+only missing content, repairs missing signatures and lists every subject for the attestation job.
+If a read fails or the expected and found digests differ, check access and the original inputs
+before retrying. Never delete or replace a published tag.
+
 ## Getting it
 
 A git dependency in the caller's `package.json`, pinned by its `bun.lock`. crane, cosign, gh and
@@ -23,40 +31,37 @@ helm come from the caller's dev shell.
 
 ```ts
 import {
-  absent,
+  imageIndex,
   pinDigest,
-  pushChart,
-  pushImage,
+  publish,
   verifyChart,
   verifyImage,
 } from "@zeabur-oss/release";
 
-// publish: refuse every tag first, then each image by digest and its index tagged X.Y.Z, then the
-// chart; each digest is signed and recorded in published/digests.txt and subjects.json
-await absent(
-  "ghcr.io/zeabur-oss/builder:0.1.1",
-  "ghcr.io/zeabur-oss/charts/zeabur-builder:0.1.1",
-);
-const index = await pushImage(
-  "published",
-  "builder",
-  "ghcr.io/zeabur-oss/builder:0.1.1",
-  {
+const builder = {
+  label: "builder",
+  tagged: "ghcr.io/zeabur-oss/builder:0.1.1",
+  archives: {
     "linux/amd64": "candidate-linux-amd64/builder.tar",
     "linux/arm64": "candidate-linux-arm64/builder.tar",
   },
-);
-// the chart installs exactly that index: image.digest: "" in values.yaml becomes its digest
+};
+// In the build job, pin the index before packaging and saving the chart.
+const index = await imageIndex(builder);
 const values = "deploy/chart/values.yaml";
 await Bun.write(
   values,
   pinDigest(await Bun.file(values).text(), ["image"], index.digest),
 );
-await pushChart(
-  "published",
-  "oci://ghcr.io/zeabur-oss/charts",
-  "published/zeabur-builder-0.1.1.tgz",
-);
+
+// In the publish job, download the saved inputs and submit them together.
+await publish("published", [
+  builder,
+  {
+    ociRepo: "oci://ghcr.io/zeabur-oss/charts",
+    chart: "candidate/zeabur-builder-0.1.1.tgz",
+  },
+]);
 
 // verify: what a user checks, with no registry login
 await verifyImage("downloaded/digests.txt", "builder", [
@@ -73,10 +78,9 @@ await verifyChart(
 `DOCKER_CONFIG` and `HELM_REGISTRY_CONFIG` pointing at an empty login inside it, to spread into the
 environment of crane and helm.
 
-Each function throws `Failure` when the release must stop; push* return what they pushed and
-verify* what they verified. verify* read the signer from `RELEASE_CERT_IDENTITY_REGEXP`,
-`RELEASE_SIGNER_WORKFLOW`, `RELEASE_SOURCE_REPOSITORY` and `RELEASE_SOURCE_REF`, which the
-release workflow sets.
+Set `RELEASE_SOURCE_REPOSITORY` and `RELEASE_SOURCE_REF` for both publish and verify so cosign
+can check the workflow identity at the tag. A shared signer also sets
+`RELEASE_CERT_IDENTITY_REGEXP` and `RELEASE_SIGNER_WORKFLOW`.
 
 ## Command
 
@@ -85,12 +89,21 @@ The release workflow runs these functions as `bun x zeabur-oss-release` (`releas
 ```sh
 zeabur-oss-release check-tag v0.1.1 --changelog CHANGELOG.md --version 0.1.1 [--rehearsal]
 zeabur-oss-release unpublished v0.1.1          # stops if the release of v0.1.1 is published
+zeabur-oss-release image-index ghcr.io/zeabur-oss/builder:0.1.1 linux/amd64=builder.tar
+zeabur-oss-release publish --out published \
+  image builder ghcr.io/zeabur-oss/builder:0.1.1 linux/amd64=builder.tar \
+  chart oci://ghcr.io/zeabur-oss/charts candidate/zeabur-builder-0.1.1.tgz
 zeabur-oss-release notes CHANGELOG.md v0.1.1 --docs https://oss.zeabur.com/docs/builder/  # the notes
 zeabur-oss-release checksums release/assets     # SHA256SUMS of every asset, signed
 zeabur-oss-release draft CHANGELOG.md v0.1.1 release/assets --name "Zeabur Builder" \
   --docs https://oss.zeabur.com/docs/builder/   # the draft release, with its title, notes and files
 zeabur-oss-release verify-assets downloaded     # the signature, the sums, each attestation
 ```
+
+`image-index` prints `repo@sha256:…` locally. Pass the digest after `@` to `pin-digest`.
+Replace `absent` and separate pushes with one `publish` call. Repeat the `image` group for each
+image and use `""` for an empty label. Single `push-image` and `push-chart` calls can check only
+their own inputs.
 
 `check-tag` stops unless the tag is `vX.Y.Z` or `vX.Y.Z-<pre-release>` (SemVer without build
 metadata, which an image tag cannot hold), equals `v` and each `--version` (the versions the
@@ -117,9 +130,11 @@ zeabur-oss-release deps-current [<dir>]                                  # every
   digest, with no temporary tag. The index of exactly those digests is pushed last, under
   `X.Y.Z` (the version without `v`, as every image and chart is tagged). If anything fails
   before it, the tag does not exist and the run can be repeated.
-- **Refuse before the first write; never replace.** An existing tag or an image for the wrong
-  platform stops the command before it pushes anything. Only a registry's answer that the tag
-  or the repository does not exist counts as absent.
+- **Check before publishing.** crane and Helm build the manifests in a temporary loopback
+  registry. Helm takes the creation annotation from the package mtime, so the staging copy uses
+  1980-01-01 UTC. An older chart with a different timestamp will conflict even if the package
+  matches. Only an unknown manifest or repository permits a copy. Serialize publishers for each
+  tag.
 - **The registry holds what was tested.** `push-chart` checks that the chart the registry
   serves is the packaged file; `verify-image` checks that the index lists exactly the recorded
   platform images.
@@ -151,7 +166,5 @@ chart  ghcr.io/zeabur-oss/charts/zeabur-builder@sha256:...
 
 ## Tests
 
-`bun test release/` in the dev shell, with Docker. `changes.test.ts` needs no Docker: it runs knope
-in a scratch repository. It pushes images that `docker image save`
-wrote, and a chart, to a registry in memory (`crane registry serve`), and reads them back. cosign
-and gh are replaced by stand-ins that log their arguments.
+`bun test release/` in the dev shell runs against `crane registry serve` with Docker-save archives
+and a Helm chart. Only the Docker smoke test needs Docker. Stand-ins log cosign and gh calls.
