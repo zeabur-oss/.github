@@ -1,6 +1,4 @@
-// Unit tests, then the functions against a registry in memory (crane registry serve) with images
-// that `docker image save` wrote, and the command. cosign and gh are stand-ins that log their arguments: keyless
-// signing needs a CI token. Run with `bun test release/` in the dev shell, with Docker.
+// cosign and gh stand in for the CI identity. Only the Docker smoke test needs a daemon.
 import { $ } from "bun";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
@@ -12,6 +10,7 @@ import {
   writeFile,
   chmod,
   cp,
+  utimes,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,8 +20,10 @@ import {
   checkTag,
   checksums,
   draft,
+  imageIndex,
   parseDigests,
   pinDigest,
+  publish,
   pushChart,
   pushImage,
   readDigests,
@@ -195,11 +196,14 @@ describe("pinDigest", () => {
     expect(top).toContain("  # Set by the release.\n");
   });
 
-  test("refuses a path that is missing, a digest already set, or not a digest", () => {
+  test("keeps the same pin on retry and refuses a different pin or bad input", () => {
     expect(() => pinDigest(values, ["builder", "image"], d)).toThrow(Failure);
     expect(() => pinDigest(values, ["image", "image"], d)).toThrow(Failure);
     const once = pinDigest(values, ["image"], d);
-    expect(() => pinDigest(once, ["image"], d)).toThrow("is not empty");
+    expect(pinDigest(once, ["image"], d)).toBe(once);
+    expect(() => pinDigest(once, ["image"], digest("e"))).toThrow(
+      "is not empty",
+    );
     expect(() => pinDigest(values, ["image"], "latest")).toThrow(Failure);
   });
 });
@@ -229,10 +233,10 @@ describe("against a registry", () => {
     await mkdir(join(work, "bin"));
     for (const tool of ["cosign", "gh"]) {
       const stub = join(work, "bin", tool);
-      // sign-blob writes its bundle and signing-config its file; everything else succeeds.
       await writeFile(
         stub,
         `#!/usr/bin/env bash\necho "${tool} $*" >>"$CALLS"\n` +
+          `if [[ "$1" == verify ]] && ! grep '^cosign sign ' "$CALLS" | grep -Fq " \${!#}"; then echo 'Error: no signatures found' >&2; exit 1; fi\n` +
           `while [[ $# -gt 0 ]]; do [[ "$1" == --bundle || "$1" == --out ]] && [[ "${tool}" == cosign ]] && echo '{}' >"$2"; shift; done\n`,
       );
       await chmod(stub, 0o755);
@@ -244,10 +248,12 @@ describe("against a registry", () => {
       RELEASE_SOURCE_REPOSITORY: "zeabur-oss/smoke",
       RELEASE_SOURCE_REF: "refs/tags/v0.0.1",
     });
+    $.env(process.env);
+    await writeFile(join(work, "calls.log"), "");
     const port = 5100 + Math.floor(Math.random() * 800);
     host = `localhost:${port}`;
     registry = Bun.spawn(["crane", "registry", "serve", "--address", host], {
-      stderr: "ignore",
+      stderr: Bun.file(join(work, "registry.log")),
     });
     for (
       let i = 0;
@@ -256,22 +262,45 @@ describe("against a registry", () => {
       i++
     )
       await Bun.sleep(100);
-    for (const arch of ["amd64", "arm64"]) {
-      await $`printf 'FROM scratch\nCOPY index.ts /\n' | docker build -q --platform linux/${arch} --tag release-test:${arch} --file - .`
-        .cwd(import.meta.dir)
-        .quiet();
-      await $`docker image save --output ${join(work, `${arch}.tar`)} release-test:${arch}`;
+    // A docker-save archive with one layer.
+    await writeFile(join(work, "data"), "smoke");
+    await $`tar -cf layer.tar data`.cwd(work);
+    await writeFile(
+      join(work, "manifest.json"),
+      JSON.stringify([
+        {
+          Config: "config.json",
+          RepoTags: ["smoke:latest"],
+          Layers: ["layer.tar"],
+        },
+      ]),
+    );
+    for (const architecture of ["amd64", "arm64"]) {
+      await writeFile(
+        join(work, "config.json"),
+        JSON.stringify({
+          os: "linux",
+          architecture,
+          rootfs: {
+            type: "layers",
+            diff_ids: [`sha256:${await sha256(join(work, "layer.tar"))}`],
+          },
+        }),
+      );
+      await $`tar -cf ${architecture}.tar manifest.json config.json layer.tar`.cwd(
+        work,
+      );
     }
     await $`helm create ${join(work, "smoke")}`.quiet();
     await $`sed -i.bak -e 's/^version: .*/version: 0.0.1/' ${join(work, "smoke", "Chart.yaml")}`;
     await $`helm package ${join(work, "smoke")} --destination ${work}`.quiet();
     await mkdir(join(work, "published"));
-    // docker build and helm on a cold runner take longer than a test.
   }, 120_000);
 
   afterAll(async () => {
     registry?.kill();
     process.env = saved;
+    $.env(process.env);
     await rm(work, { recursive: true, force: true });
   });
 
@@ -311,14 +340,243 @@ describe("against a registry", () => {
     );
   });
 
-  test("pushImage refuses a version that exists", async () => {
-    const again = pushImage(
-      join(work, "published"),
-      "smoke",
-      `${host}/zeabur-oss/smoke:0.0.1`,
-      images(),
+  const writes = async () =>
+    (await Bun.file(join(work, "registry.log")).text())
+      .split("\n")
+      .filter((line) => / (PUT|POST|PATCH|DELETE) /.test(line));
+
+  const image = (label: string) => ({
+    label,
+    tagged: `${host}/${label}:0.0.1`,
+    archives: images(),
+  });
+  const chart = (name: string) => ({
+    ociRepo: `oci://${host}/${name}`,
+    chart: join(work, "smoke-0.0.1.tgz"),
+  });
+  const cli = join(import.meta.dir, "cli.ts");
+  const platforms = () =>
+    Object.entries(images()).map(([platform, tar]) => `${platform}=${tar}`);
+  const run = (out: string, label: string, charts: string) =>
+    $`bun ${cli} publish --out ${out} image ${label} ${image(label).tagged} ${platforms()} chart ${charts} ${chart("test").chart}`.quiet();
+  const digestOf = async (name: string) =>
+    (await $`crane digest ${name}`.text()).trim();
+  const signed = async () =>
+    (await calls()).filter((line) => line.startsWith("cosign sign "));
+
+  test("pushImage retries an equal version without appending duplicate records", async () => {
+    const out = join(work, "retry");
+    const push = () => pushImage(out, "retry", image("retry").tagged, images());
+    const index = await push();
+    const entries = await readDigests(join(out, "digests.txt"));
+    const before = await writes();
+    expect(await push()).toEqual(index);
+    expect(await writes()).toEqual(before);
+    expect(await readDigests(join(out, "digests.txt"))).toEqual(entries);
+  });
+
+  test("a missing tag reuses the signature on its digest", async () => {
+    const input = image("retag");
+    const out = join(work, "retag");
+    const index = await pushImage(
+      out,
+      input.label,
+      `${host}/retag:candidate`,
+      input.archives,
     );
-    await expect(again).rejects.toThrow("already exists");
+    const before = await signed();
+    await publish(out, [input]);
+    expect(await digestOf(input.tagged)).toBe(index.digest);
+    expect(await signed()).toEqual(before);
+  });
+
+  test("an equal retry keeps every manifest, signature and output", async () => {
+    const out = join(work, "equal");
+    const input = image("equal");
+    const pkg = chart("equal");
+    const local =
+      await $`bun ${cli} image-index ${input.tagged} ${platforms()}`.text();
+    const first = await publish(out, [input, pkg]);
+    expect(recorded(first, "equal index")).toEqual(Ref.parse(local.trim()));
+    const files = async () =>
+      Promise.all(
+        ["digests.txt", "subjects.json"].map((name) =>
+          Bun.file(join(out, name)).text(),
+        ),
+      );
+    const before = await files();
+    const pushed = await writes();
+    const signatures = await signed();
+    await utimes(pkg.chart, 1, 1);
+    await run(out, "equal", pkg.ociRepo);
+    expect(await files()).toEqual(before);
+    expect(await writes()).toEqual(pushed);
+    expect(await signed()).toEqual(signatures);
+    expect(await digestOf(input.tagged)).toBe(
+      recorded(first, "equal index").digest,
+    );
+    expect(await digestOf(`${host}/equal/smoke:0.0.1`)).toBe(
+      recorded(first, "chart").digest,
+    );
+  }, 15000);
+
+  test("a partial release copies only the missing platform and index", async () => {
+    const out = join(work, "partial");
+    const done = image("done");
+    const partial = image("partial");
+    const complete = await publish(join(work, "done"), [done]);
+    const amd64 = recorded(complete, "done linux/amd64").digest;
+    const arm64 = recorded(complete, "done linux/arm64").digest;
+    const index = recorded(complete, "done index").digest;
+    const repo = `${host}/partial`;
+    await $`crane push ${partial.archives["linux/amd64"]} ${repo}@${amd64}`.quiet();
+    const before = await writes();
+    const entries = await publish(out, [done, partial]);
+    expect(
+      (await writes())
+        .slice(before.length)
+        .filter((line) => line.includes("/manifests/"))
+        .map((line) => line.slice(line.indexOf("PUT"))),
+    ).toEqual([
+      `PUT /v2/partial/manifests/${arm64}`,
+      "PUT /v2/partial/manifests/0.0.1",
+    ]);
+    expect(entries).toEqual([
+      ...complete,
+      { kind: "partial linux/amd64", ref: new Ref(repo, amd64) },
+      { kind: "partial linux/arm64", ref: new Ref(repo, arm64) },
+      { kind: "partial index", ref: new Ref(repo, index) },
+    ]);
+    expect(await digestOf(partial.tagged)).toBe(index);
+    expect(await readDigests(join(out, "digests.txt"))).toEqual(entries);
+    expect(await Bun.file(join(out, "subjects.json")).json()).toEqual(
+      entries.map(({ ref }) => ({ name: ref.repo, digest: ref.digest })),
+    );
+  }, 15000);
+
+  test("an unsigned existing index is signed and returned for attestation", async () => {
+    const input = image("unsigned");
+    const out = join(work, "unsigned");
+    const repo = `${host}/unsigned`;
+    const refs = [];
+    for (const tar of Object.values(input.archives)) {
+      const hash = (await $`crane digest --tarball ${tar}`.text()).trim();
+      await $`crane push ${tar} ${repo}@${hash}`.quiet();
+      refs.push("--manifest", `${repo}@${hash}`);
+    }
+    const index = Ref.parse(
+      (
+        await $`crane index append --docker-empty-base ${refs} --tag ${input.tagged}`.text()
+      ).trim(),
+    );
+    const before = await writes();
+    const entries = await publish(out, [input]);
+    expect(recorded(entries, "unsigned index")).toEqual(index);
+    expect(await writes()).toEqual(before);
+    expect(await signed()).toContain(
+      `cosign sign --yes ${await rekorV2Flag()} ${index}`,
+    );
+    expect(await Bun.file(join(out, "subjects.json")).json()).toContainEqual({
+      name: repo,
+      digest: index.digest,
+    });
+  });
+
+  test("a later image conflict stops the entire release before writes", async () => {
+    const input = image("conflict");
+    const expected = await imageIndex(input);
+    await pushImage(join(work, "other-image"), input.label, input.tagged, {
+      "linux/amd64": input.archives["linux/amd64"],
+    });
+    const found = await digestOf(input.tagged);
+    const out = join(work, "image-conflict");
+    const before = await writes();
+    const signatures = await signed();
+    await expect(publish(out, [image("first"), input])).rejects.toThrow(
+      `${input.tagged}: expected ${expected.digest}, found ${found}`,
+    );
+    expect(await writes()).toEqual(before);
+    expect(await signed()).toEqual(signatures);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("equal chart bytes cannot excuse a different manifest", async () => {
+    const pkg = chart("annotations");
+    const expected = await pushChart(
+      join(work, "fixed"),
+      chart("fixed").ociRepo,
+      pkg.chart,
+    );
+    await utimes(pkg.chart, 1700000000, 1700000000);
+    await $`helm push ${pkg.chart} ${pkg.ociRepo} --plain-http`.quiet();
+    const name = `${host}/annotations/smoke:0.0.1`;
+    const found = await digestOf(name);
+    const before = await writes();
+    await expect(
+      pushChart(join(work, "annotations"), pkg.ociRepo, pkg.chart),
+    ).rejects.toThrow(`${name}: expected ${expected.digest}, found ${found}`);
+    expect(await writes()).toEqual(before);
+  });
+
+  test("a chart conflict stops the CLI before the first image write", async () => {
+    const pkg = chart("conflicting");
+    const expected = await pushChart(
+      join(work, "expected"),
+      chart("expected").ociRepo,
+      pkg.chart,
+    );
+    const name = `${host}/conflicting/smoke:0.0.1`;
+    const other = join(work, "other");
+    await mkdir(other);
+    await writeFile(join(work, "smoke", "values.yaml"), "replicaCount: 7\n");
+    await $`helm package ${join(work, "smoke")} --destination ${other}`.quiet();
+    await $`helm push ${join(other, "smoke-0.0.1.tgz")} ${pkg.ociRepo} --plain-http`.quiet();
+    const found = await digestOf(name);
+    const out = join(work, "chart-conflict");
+    const before = await writes();
+    const signatures = await signed();
+    const result = await run(out, "first", pkg.ociRepo).nothrow();
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(
+      `${name}: expected ${expected.digest}, found ${found}`,
+    );
+    expect(await writes()).toEqual(before);
+    expect(await signed()).toEqual(signatures);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  test("a refused read is not a missing chart", async () => {
+    const refused = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        if (new URL(request.url).pathname === "/v2/") return new Response();
+        return Response.json(
+          { errors: [{ code: "DENIED", message: "cannot read NAME_UNKNOWN" }] },
+          { status: 403 },
+        );
+      },
+    });
+    try {
+      const out = join(work, "refused");
+      const before = await writes();
+      const signatures = await signed();
+      const result = await run(
+        out,
+        "first",
+        `oci://localhost:${refused.port}/charts`,
+      ).nothrow();
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(
+        `cannot check localhost:${refused.port}/charts/smoke:0.0.1`,
+      );
+      expect(result.stderr.toString()).toContain("DENIED");
+      expect(await writes()).toEqual(before);
+      expect(await signed()).toEqual(signatures);
+      expect(existsSync(out)).toBe(false);
+    } finally {
+      refused.stop(true);
+    }
   });
 
   test("pushImage refuses an image for another platform before it pushes or records any", async () => {
@@ -373,12 +631,43 @@ describe("against a registry", () => {
     expect(await calls()).toContain(`cosign sign --yes ${rekorV2} ${ref}`);
 
     expect(await verifyChart(join(out, "digests.txt"), chart)).toEqual(ref);
+    await $`helm pull oci://${ref.repo} --version 0.0.1 --plain-http --destination ${out}`.quiet();
+    expect(await sha256(join(out, "smoke-0.0.1.tgz"))).toBe(
+      await sha256(chart),
+    );
     const other = join(work, "other.tgz");
     await writeFile(other, "not the chart");
     await expect(verifyChart(join(out, "digests.txt"), other)).rejects.toThrow(
       "is not",
     );
   });
+
+  test("Docker smoke test publishes both saved architectures", async () => {
+    const archives: Record<string, string> = {};
+    for (const arch of ["amd64", "arm64"]) {
+      await $`printf 'FROM scratch\nCOPY index.ts /\n' | docker build -q --platform linux/${arch} --tag release-test:${arch} --file - .`
+        .cwd(import.meta.dir)
+        .quiet();
+      const tar = join(work, `docker-${arch}.tar`);
+      await $`docker image save --output ${tar} release-test:${arch}`;
+      archives[`linux/${arch}`] = tar;
+    }
+    const out = join(work, "docker-images");
+    await mkdir(out);
+    const index = await pushImage(
+      out,
+      "docker",
+      `${host}/docker:0.0.1`,
+      archives,
+    );
+    expect(
+      await verifyImage(
+        join(out, "digests.txt"),
+        "docker",
+        Object.keys(archives),
+      ),
+    ).toEqual(index);
+  }, 120_000);
 
   test("checksums and verifyAssets cover exactly the assets", async () => {
     const assets = join(work, "assets");

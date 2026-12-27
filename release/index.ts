@@ -2,12 +2,19 @@
 // cosign and gh, which the caller's dev shell provides. cli.ts is the zeabur-oss-release command
 // that each repository's release.yml runs. Each function throws Failure when the release must stop.
 //
-// push* append to <out>/digests.txt and <out>/subjects.json. digests.txt has one line per image,
+// publish writes <out>/digests.txt and <out>/subjects.json. digests.txt has one line per image,
 // index or chart: its kind (`<label> <os>/<arch>`, `<label> index` or `chart`; an empty label is
 // left out), two spaces and the reference by digest. subjects.json is what the workflow attests.
 // verify* read the signer from RELEASE_SOURCE_REPOSITORY and RELEASE_SOURCE_REF.
 import { $ } from "bun";
-import { appendFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  utimes,
+} from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,19 +104,6 @@ export function section(changelog: string, version: string): string {
   return body;
 }
 
-// Records what was pushed, in <out>/digests.txt and <out>/subjects.json.
-class Published {
-  constructor(readonly dir: string) {}
-
-  async record(what: string, ref: Ref, attest = false) {
-    await appendFile(join(this.dir, "digests.txt"), `${what}  ${ref}\n`);
-    const file = Bun.file(join(this.dir, "subjects.json"));
-    const subjects = (await file.exists()) ? await file.json() : [];
-    if (attest) subjects.push({ name: ref.repo, digest: ref.digest });
-    await Bun.write(file, JSON.stringify(subjects) + "\n");
-  }
-}
-
 // The entries of a digests.txt file.
 export async function readDigests(
   file: string,
@@ -117,16 +111,22 @@ export async function readDigests(
   return parseDigests(await Bun.file(file).text());
 }
 
-// Fails unless the registry answers that each reference does not exist.
-export async function absent(...refs: string[]) {
-  for (const ref of refs) {
-    const { exitCode, stderr } = await $`crane digest ${ref}`.nothrow().quiet();
-    if (exitCode === 0)
-      fail(`${ref} already exists; inspect it before trying again`);
-    // The tag is not there, or the repository is not there yet.
-    if (!/MANIFEST_UNKNOWN|NAME_UNKNOWN/.test(stderr.toString()))
-      fail(`cannot check ${ref}: ${stderr}`);
-  }
+async function registryDigest(name: string): Promise<string | undefined> {
+  const { exitCode, stdout, stderr } = await $`crane digest --full-ref ${name}`
+    .nothrow()
+    .quiet();
+  if (exitCode === 0) return Ref.parse(stdout.toString().trim()).digest;
+  // crane retries HEAD with GET. Only the final registry error can prove absence.
+  const last = stderr.toString().trim().split("\n").at(-1) ?? "";
+  if (/^Error: GET \S+: (MANIFEST_UNKNOWN|NAME_UNKNOWN): /.test(last))
+    return undefined;
+  fail(`cannot check ${name}: ${stderr}`);
+}
+
+function matches(name: string, expected: string, found: string | undefined) {
+  if (found === undefined) return false;
+  if (expected !== found) fail(`${name}: expected ${expected}, found ${found}`);
+  return true;
 }
 
 // The platform of a `docker image save` archive, from its image config.
@@ -210,8 +210,9 @@ export function pinDigest(
     line = found;
   }
   const m = /^(\s*digest: )""\s*$/.exec(lines[line]);
-  if (!m) fail(`${where} in values.yaml is not empty: ${lines[line].trim()}`);
-  lines[line] = `${m[1]}"${digest}"`;
+  if (m) lines[line] = `${m[1]}"${digest}"`;
+  else if (lines[line].trim() !== `digest: "${digest}"`)
+    fail(`${where} in values.yaml is not empty: ${lines[line].trim()}`);
   const pinned = lines.join("\n");
   let node: any = Bun.YAML.parse(pinned);
   for (const key of path) node = node?.[key];
@@ -259,73 +260,209 @@ function signer() {
   };
 }
 
-// Pushes one image archive per platform ({"linux/amd64": "amd64.tar"}) and their index, tagged;
-// returns the index.
-export async function pushImage(
-  out: string,
-  label: string,
-  tagged: string,
-  archives: Record<string, string>,
-): Promise<Ref> {
-  const repo = tagged.slice(0, tagged.lastIndexOf(":"));
-  const published = new Published(out);
-  await absent(tagged);
-  // Every archive is read and checked before the first push, so a bad one leaves nothing behind.
-  const images: { want: string; tar: string; ref: Ref }[] = [];
-  for (const [want, tar] of Object.entries(archives)) {
-    if ((await platform(tar)) !== want) fail(`${tar} is not a ${want} image`);
-    images.push({
-      want,
-      tar,
-      ref: new Ref(
-        repo,
-        (await $`crane digest --tarball ${tar}`.text()).trim(),
-      ),
-    });
-  }
-  // Each platform image by its digest alone; the index that lists them is pushed last, with the
-  // tag, so a run that fails before it leaves no tag and can be repeated.
-  const manifests: string[] = [];
-  for (const { want, tar, ref } of images) {
-    await $`crane push ${tar} ${ref}`.quiet();
-    await $`cosign sign --yes --signing-config ${await signingConfig()} ${ref}`;
-    await published.record(kind(label, want), ref, true);
-    manifests.push("--manifest", ref.toString());
-  }
-  const index = Ref.parse(
-    (
-      await $`crane index append --docker-empty-base ${manifests} --tag ${tagged}`.text()
-    ).trim(),
+export type Image = {
+  label: string;
+  tagged: string;
+  archives: Record<string, string>;
+};
+export type Chart = { ociRepo: string; chart: string };
+type Artifact = { kind: string; name: string; ref: Ref; source: Ref };
+
+// Let crane and Helm build the exact manifests without writing to the destination.
+async function locally<T>(run: (host: string, dir: string) => Promise<T>) {
+  const dir = await mkdtemp(join(tmpdir(), "release-"));
+  const registry = Bun.spawn(
+    ["crane", "registry", "serve", "--address", "127.0.0.1:0", "--disk", dir],
+    { stderr: "pipe" },
   );
-  await $`cosign sign --yes --signing-config ${await signingConfig()} ${index}`;
-  await published.record(kind(label, "index"), index, true);
-  return index;
+  try {
+    const log = registry.stderr.getReader();
+    let line = "";
+    while (!line.includes("\n")) {
+      const { value, done } = await log.read();
+      if (done) fail(`cannot start local registry: ${line}`);
+      line += new TextDecoder().decode(value);
+    }
+    log.releaseLock();
+    void registry.stderr.pipeTo(new WritableStream());
+    const port = /serving on port (\d+)/.exec(line)?.[1];
+    if (!port) fail(`cannot read local registry port: ${line}`);
+    return await run(`localhost:${port}`, dir);
+  } finally {
+    registry.kill();
+    await registry.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
-// Pushes a packaged chart to oci://<repo>/<name>:<version>; returns it by digest.
-export async function pushChart(
-  out: string,
-  ociRepo: string,
-  chart: string,
-): Promise<Ref> {
-  const repo = ociRepo.replace(/^oci:\/\//, "");
+async function prepareImage(
+  host: string,
+  { label, tagged, archives }: Image,
+): Promise<Artifact[]> {
+  const repo = /^([^@\s]+):([\w.-]+)$/.exec(tagged)?.[1];
+  if (!repo || !Object.keys(archives).length) fail(`invalid image: ${tagged}`);
+  const artifacts: Artifact[] = [];
+  const manifests: string[] = [];
+  for (const [want, tar] of Object.entries(archives)) {
+    if ((await platform(tar)) !== want) fail(`${tar} is not a ${want} image`);
+    const source = Ref.parse(
+      (await $`crane push ${tar} ${host}/image:platform`.text()).trim(),
+    );
+    const ref = new Ref(repo, source.digest);
+    artifacts.push({ kind: kind(label, want), name: String(ref), ref, source });
+    manifests.push("--manifest", String(source));
+  }
+  const source = Ref.parse(
+    (
+      await $`crane index append --docker-empty-base ${manifests} --tag ${host}/image:index`.text()
+    ).trim(),
+  );
+  artifacts.push({
+    kind: kind(label, "index"),
+    name: tagged,
+    ref: new Ref(repo, source.digest),
+    source,
+  });
+  return artifacts;
+}
+
+// Pin values.yaml before packaging the chart.
+export async function imageIndex(image: Image): Promise<Ref> {
+  return locally(async (host) => {
+    const artifacts = await prepareImage(host, image);
+    return recorded(artifacts, kind(image.label, "index"));
+  });
+}
+
+async function prepareChart(
+  host: string,
+  dir: string,
+  { ociRepo, chart }: Chart,
+): Promise<Artifact> {
   const meta = Bun.YAML.parse(await $`helm show chart ${chart}`.text()) as {
     name: string;
     version: string;
   };
-  const tagged = `${repo}/${meta.name}:${meta.version}`;
-  await absent(tagged);
-  // crane talks plain HTTP to localhost by itself; helm needs to be told.
-  const plainHttp = repo.startsWith("localhost:") ? ["--plain-http"] : [];
-  await $`helm push ${chart} oci://${repo} ${plainHttp}`;
-  const ref = new Ref(
-    `${repo}/${meta.name}`,
-    (await $`crane digest ${tagged}`.text()).trim(),
+  const repo = `${ociRepo.replace(/^oci:\/\//, "")}/${meta.name}`;
+  const version = meta.version.replace("+", "_");
+  // Helm uses the file mtime and local time zone for the OCI creation annotation.
+  const file = join(dir, "chart.tgz");
+  await copyFile(chart, file);
+  const epoch = new Date("1980-01-01T00:00:00Z");
+  await utimes(file, epoch, epoch);
+  if (await Bun.file(chart + ".prov").exists())
+    await copyFile(chart + ".prov", file + ".prov");
+  await $`helm push ${file} oci://${host}/charts --plain-http`
+    .env({ ...process.env, TZ: "UTC" })
+    .quiet();
+  const local = `${host}/charts/${meta.name}`;
+  const source = Ref.parse(
+    (await $`crane digest --full-ref ${local}:${version}`.text()).trim(),
   );
-  await chartIs(ref, chart);
-  await $`cosign sign --yes --signing-config ${await signingConfig()} ${ref}`;
-  await new Published(out).record("chart", ref, true);
-  return ref;
+  await chartIs(source, chart);
+  return {
+    kind: "chart",
+    name: `${repo}:${version}`,
+    ref: new Ref(repo, source.digest),
+    source,
+  };
+}
+
+async function signed(ref: Ref) {
+  const result = await $`cosign verify ${signer().cosign} ${ref}`
+    .quiet()
+    .nothrow();
+  if (result.exitCode === 0) return true;
+  if (/no (matching )?signatures found/i.test(result.stderr.toString()))
+    return false;
+  fail(`cannot verify ${ref}: ${result.stderr}`);
+}
+
+async function release(
+  out: string,
+  inputs: (Image | Chart)[],
+  entries: Map<string, Ref>,
+) {
+  if (!inputs.length) fail("no release artifacts");
+  return locally(async (host, dir) => {
+    const artifacts: Artifact[] = [];
+    for (const input of inputs) {
+      if ("tagged" in input)
+        artifacts.push(...(await prepareImage(host, input)));
+      else artifacts.push(await prepareChart(host, dir, input));
+    }
+    const missing = new Set<string>();
+    const unsigned = new Set<string>();
+    const names = new Set<string>();
+    const kinds = new Set<string>();
+    for (const { kind, name, ref } of artifacts) {
+      if (names.has(name) || kinds.has(kind))
+        fail(`duplicate release artifact: ${kind} ${name}`);
+      names.add(name);
+      kinds.add(kind);
+      if (!matches(name, ref.digest, await registryDigest(name)))
+        missing.add(name);
+    }
+    for (const { name, ref } of artifacts) {
+      // A tag can be missing while its signed digest exists.
+      const digest = String(ref);
+      const present =
+        !missing.has(name) ||
+        (name !== digest &&
+          matches(digest, ref.digest, await registryDigest(digest)));
+      if (!present || !(await signed(ref))) unsigned.add(name);
+    }
+
+    for (const { kind, name, ref, source } of artifacts) {
+      if (missing.has(name)) {
+        await $`crane copy --no-clobber ${source} ${name}`.quiet();
+        if (!matches(name, ref.digest, await registryDigest(name)))
+          fail(`${name} missing after copy`);
+      }
+      if (unsigned.has(name))
+        await $`cosign sign --yes --signing-config ${await signingConfig()} ${ref}`;
+      entries.set(kind, ref);
+    }
+    await mkdir(out, { recursive: true });
+    const lines = Array.from(entries, ([what, ref]) => `${what}  ${ref}\n`);
+    const subjects = Array.from(entries.values(), (ref) => ({
+      name: ref.repo,
+      digest: ref.digest,
+    }));
+    await Bun.write(join(out, "digests.txt"), lines.join(""));
+    await Bun.write(
+      join(out, "subjects.json"),
+      JSON.stringify(subjects) + "\n",
+    );
+    return artifacts.map(({ kind, ref }) => ({ kind, ref }));
+  });
+}
+
+export function publish(out: string, inputs: (Image | Chart)[]) {
+  return release(out, inputs, new Map());
+}
+
+// Single pushes share an output directory. Replace each kind on retry.
+async function pushOne(out: string, input: Image | Chart, what: string) {
+  const file = join(out, "digests.txt");
+  const previous = (await Bun.file(file).exists())
+    ? await readDigests(file)
+    : [];
+  const entries = new Map(previous.map((e) => [e.kind, e.ref]));
+  return recorded(await release(out, [input], entries), what);
+}
+
+export function pushImage(
+  out: string,
+  label: string,
+  tagged: string,
+  archives: Record<string, string>,
+) {
+  return pushOne(out, { label, tagged, archives }, kind(label, "index"));
+}
+
+export function pushChart(out: string, ociRepo: string, chart: string) {
+  return pushOne(out, { ociRepo, chart }, "chart");
 }
 
 export async function checksums(dir: string) {

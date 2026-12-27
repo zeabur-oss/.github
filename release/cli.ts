@@ -1,12 +1,14 @@
 #!/usr/bin/env bun
 // The zeabur-oss-release command the shared workflows run; index.ts has the functions.
 import { $ } from "bun";
-import { mkdir } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { changeset, prepareRelease } from "./changes";
 import { depsCurrent, depsReport } from "./pins";
 import {
-  absent,
+  type Chart,
+  type Image,
+  imageIndex,
+  publish,
   chartPins,
   checkTag,
   checksums,
@@ -29,7 +31,8 @@ const usage = `usage:
   zeabur-oss-release checksums <dir>
   zeabur-oss-release draft <CHANGELOG.md> <vX.Y.Z> <dir> --name <product> [--docs <url>]
   zeabur-oss-release verify-assets <dir>
-  zeabur-oss-release absent <ref>...
+  zeabur-oss-release publish --out <dir> (image <label> <repo:tag> <os/arch=archive.tar>... | chart <oci://repo> <chart.tgz>)...
+  zeabur-oss-release image-index <repo:tag> <os/arch=archive.tar>...
   zeabur-oss-release push-image --out <dir> [--label <name>] [--pin <values.yaml>:<key>] <repo:tag> <os/arch=archive.tar>...
   zeabur-oss-release push-chart --out <dir> <oci://repo> <chart.tgz>
   zeabur-oss-release pin-digest <values.yaml> <key.path> <sha256:digest>
@@ -39,6 +42,36 @@ const usage = `usage:
   zeabur-oss-release prepare-release [--version <vX.Y.Z>] [--prerelease <label>]
   zeabur-oss-release deps-report [<dir>]
   zeabur-oss-release deps-current [<dir>]`;
+
+function archives(args: string[]) {
+  const files: Record<string, string> = {};
+  for (const arg of args) {
+    const at = arg.indexOf("=");
+    const platform = arg.slice(0, at);
+    if (at < 1 || at === arg.length - 1 || platform in files)
+      throw new Failure(usage);
+    files[platform] = arg.slice(at + 1);
+  }
+  if (!args.length) throw new Failure(usage);
+  return files;
+}
+
+function artifacts(args: string[]): (Image | Chart)[] {
+  const inputs: (Image | Chart)[] = [];
+  for (let i = 0; i < args.length;) {
+    const type = args[i++];
+    if (i + 2 > args.length) throw new Failure(usage);
+    if (type === "chart") inputs.push({ ociRepo: args[i++], chart: args[i++] });
+    else if (type === "image") {
+      const label = args[i++];
+      const tagged = args[i++];
+      const start = i;
+      while (args[i]?.includes("=")) i++;
+      inputs.push({ label, tagged, archives: archives(args.slice(start, i)) });
+    } else throw new Failure(usage);
+  }
+  return inputs;
+}
 
 async function main(args: string[]) {
   let parsed;
@@ -98,30 +131,35 @@ async function main(args: string[]) {
     await draft(rest[0], rest[1], rest[2], values.name, values.docs);
   else if (command === "verify-assets" && rest.length === 1 && only())
     await verifyAssets(rest[0]);
-  else if (command === "absent" && rest.length > 0 && only())
-    await absent(...rest);
+  else if (command === "publish" && rest.length && values.out && only("out"))
+    await publish(values.out, artifacts(rest));
+  else if (command === "image-index" && rest.length >= 2 && only())
+    console.log(
+      String(
+        await imageIndex({
+          label: "",
+          tagged: rest[0],
+          archives: archives(rest.slice(1)),
+        }),
+      ),
+    );
   else if (
     command === "push-image" &&
     rest.length >= 2 &&
     values.out &&
     only("out", "label", "pin")
   ) {
-    const archives = Object.fromEntries(
-      rest.slice(1).map((a) => {
-        const at = a.indexOf("=");
-        if (at < 1) throw new Failure(usage);
-        return [a.slice(0, at), a.slice(at + 1)];
-      }),
-    );
-    await mkdir(values.out, { recursive: true });
+    const pin = values.pin?.split(":");
+    if (pin && (pin.length !== 2 || !pin[0] || !pin[1]))
+      throw new Failure(usage);
     const index = await pushImage(
       values.out,
       values.label ?? "",
       rest[0],
-      archives,
+      archives(rest.slice(1)),
     );
-    if (values.pin) {
-      const [file, key] = values.pin.split(":");
+    if (pin) {
+      const [file, key] = pin;
       const valuesFile = Bun.file(file);
       await Bun.write(
         valuesFile,
@@ -135,7 +173,6 @@ async function main(args: string[]) {
     values.out &&
     only("out")
   ) {
-    await mkdir(values.out, { recursive: true });
     console.log(String(await pushChart(values.out, rest[0], rest[1])));
   } else if (command === "pin-digest" && rest.length === 3 && only()) {
     const file = Bun.file(rest[0]);

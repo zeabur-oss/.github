@@ -235,11 +235,12 @@ The preceding jobs are:
 - `check`: `zeabur-oss-release check-tag`, with each version the repository's manifests give, and
   `--rehearsal` on a manual run.
 - `build`, one job for each architecture: build, smoke, and upload the archives.
-- `publish`: `zeabur-oss-release unpublished "$VERSION"` stops if the release is published, then
-  `push-image` and `push-chart` push the archives that were smoked, by digest, and sign them.
-- `attest`: one job per image or chart that `publish` pushed, from its `subjects` output, with
-  `actions/attest`. It stays in the repository's `release.yml`: an attestation names the workflow
-  that ran it, and the signer must be the repository's own `release.yml`.
+- `publish` runs `zeabur-oss-release unpublished "$VERSION"`, then checks all the saved archives
+  and the packaged chart together with [`publish`](release/README.md). It copies only missing
+  content and signs any unsigned digest.
+- `attest` checks each entry in `subjects.json`, including reused digests, and runs
+  `actions/attest` for missing provenance. The step stays in the repository's `release.yml`
+  because the attestation names the workflow that ran it.
 - `release`: the job puts the files in `assets/`, then runs `actions/release-draft`, which signs
   `SHA256SUMS`, attests it and creates the draft with its title, notes and files in one step.
 - `verify`: `actions/release-verify` checks out, downloads the draft's files to `downloaded/` and
