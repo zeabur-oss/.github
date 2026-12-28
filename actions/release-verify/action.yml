@@ -15,7 +15,7 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: zeabur-oss/.github/actions/ci-setup@04f6352ae505034516bbe14e08f1727367a897ec # main
+    - uses: zeabur-oss/.github/actions/ci-setup@0a44550c8505667011a18ed5b763e1dbfa08da44 # main
     - name: Install the packages
       shell: nix develop --command bash -eo pipefail {0}
       run: bun install --frozen-lockfile
