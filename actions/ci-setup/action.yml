@@ -20,10 +20,10 @@ runs:
   steps:
     - uses: DeterminateSystems/determinate-nix-action@cd3e3d6d91e9e7ba9b416a3ad5e5ea1fbc2c072f # v3.25.0
     - if: inputs.nix-cache == 'true'
-      uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
+      uses: Mic92/hestia@3810628b712e04690a9b526954d6036ed3240410 # v3.2.0
       with:
         # renovate: depName=Mic92/hestia
-        version: v3.1.0
+        version: v3.2.0
         upstream-cache-filter: true
     - if: inputs.rust-cache == 'true'
       uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed # v1
